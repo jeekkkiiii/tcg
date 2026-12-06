@@ -12,6 +12,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.gcgtracker.app.AppGraph
+import com.gcgtracker.app.setup.ImageSize
+import com.gcgtracker.app.setup.SetupLogic
 import com.gcgtracker.vision.CardDetector
 import org.opencv.core.Mat
 
@@ -59,6 +61,8 @@ fun rememberCameraPipeline(
  */
 fun newSessionDetectionLoop(): DetectionLoop<Mat> = DetectionLoop(
     setup = { AppGraph.setup.value },
+    // Corners tapped in a different frame size (rotation, resolution) must not be used.
+    frameAccepted = { frame -> SetupLogic.cameraMatches(AppGraph.setupImageSize.value, ImageSize(frame.cols(), frame.rows())) },
     create = { s ->
         val d = CardDetector(s)
         object : DetectionLoop.Detector<Mat> {

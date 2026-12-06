@@ -1,9 +1,11 @@
 package com.gcgtracker.app.table
 
+import android.util.Size
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,7 +26,10 @@ import com.gcgtracker.app.camera.newSessionDetectionLoop
 import com.gcgtracker.app.camera.rememberCameraPipeline
 import com.gcgtracker.app.camera.rememberPreviewView
 import com.gcgtracker.app.net.LocalAddress
+import com.gcgtracker.app.setup.ImageSize
+import com.gcgtracker.app.setup.SetupLogic
 import com.gcgtracker.core.game.TrackStatus
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * Placeholder until the live overlay (Task 11): the camera runs card detection into the session
@@ -34,13 +39,17 @@ import com.gcgtracker.core.game.TrackStatus
 fun TableScreen(onOpenSetup: () -> Unit) {
     val previewView = rememberPreviewView()
     val loop = remember { newSessionDetectionLoop() }
-    rememberCameraPipeline(previewView, onFrame = loop::onFrame, onClose = loop::release)
+    val pipeline = rememberCameraPipeline(previewView, onFrame = loop::onFrame, onClose = loop::release)
+    val frameSize by (pipeline?.imageSize ?: NO_SIZE).collectAsState()
+    val tappedSize by AppGraph.setupImageSize.collectAsState()
+    val cameraChanged = !SetupLogic.cameraMatches(tappedSize, frameSize?.let { ImageSize(it.width, it.height) })
     val view by AppGraph.session.view.collectAsState()
     val port by AppGraph.port.collectAsState()
     val address = remember(port) { LocalAddress.current() }
 
     Box(Modifier.fillMaxSize()) {
         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+        if (cameraChanged) CameraChangedBanner(onOpenSetup, Modifier.align(Alignment.TopCenter))
         Column(
             Modifier
                 .align(Alignment.Center)
@@ -60,5 +69,23 @@ fun TableScreen(onOpenSetup: () -> Unit) {
             Text(url, color = Color.White)
             Button(onClick = onOpenSetup) { Text("Setup") }
         }
+    }
+}
+
+private val NO_SIZE = MutableStateFlow<Size?>(null)
+
+/** Shown when frames no longer have the size the setup's corners were tapped in; detection is paused. */
+@Composable
+fun CameraChangedBanner(onOpenSetup: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .padding(16.dp)
+            .background(Color(0xFFB71C1C), RoundedCornerShape(8.dp))
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text("Camera view changed — redo setup", color = Color.White)
+        Button(onClick = onOpenSetup) { Text("Setup") }
     }
 }

@@ -13,9 +13,14 @@ import com.gcgtracker.core.track.TableSetup
  * every frame still reports an empty detection list, because the tracker ages out lost cards
  * only when frames arrive. A frame whose detection throws is skipped (not reported as an
  * empty table) and the failure is logged at most once per [WARN_INTERVAL_MS].
+ *
+ * A frame for which [frameAccepted] is false (e.g. its size no longer matches the setup's) is
+ * dropped entirely: no detection and no report, so a stale setup neither invents cards nor ages
+ * real ones out. The detector is released until frames are accepted again.
  */
 class DetectionLoop<F>(
     private val setup: () -> TableSetup?,
+    private val frameAccepted: (F) -> Boolean = { true },
     private val create: (TableSetup) -> Detector<F>,
     private val onDetections: (List<Detection>, Long) -> Unit,
     private val warn: (String, Throwable?) -> Unit,
@@ -33,6 +38,10 @@ class DetectionLoop<F>(
 
     fun onFrame(frame: F, nowMs: Long) {
         if (released) return
+        if (!frameAccepted(frame)) {
+            dropDetector()
+            return
+        }
         val dets = try {
             val d = detectorFor(setup())
             d?.detect(frame) ?: emptyList()

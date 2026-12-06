@@ -29,12 +29,14 @@ class DetectionLoopTest {
     }
 
     private class Harness(var current: TableSetup?, val failCreateFor: Float? = null, val failDetect: Boolean = false) {
+        var accepts = true
         val log = mutableListOf<String>()
         val fed = mutableListOf<Pair<Int, Long>>()
         val warnings = mutableListOf<String>()
         val created = mutableListOf<FakeDetector>()
         val loop = DetectionLoop(
             setup = { current },
+            frameAccepted = { accepts },
             create = { s ->
                 if (s.corners[0].x == failCreateFor) throw IllegalArgumentException("degenerate")
                 FakeDetector(s, log, failDetect).also { created += it }
@@ -117,5 +119,20 @@ class DetectionLoopTest {
         h.loop.onFrame("f2", 20)
         assertEquals(listOf(1 to 10L), h.fed)
         assertEquals(1, h.created.size)
+    }
+
+    @Test
+    fun rejectedFramesAreNeitherDetectedNorFedAndDropTheDetector() {
+        val h = Harness(current = setup(0f))
+        h.loop.onFrame("f1", 10)
+        h.accepts = false
+        h.loop.onFrame("f2", 20)
+        h.loop.onFrame("f3", 30)
+        assertEquals(listOf(1 to 10L), h.fed, "a stale setup must not age cards out either")
+        assertTrue(h.created[0].released)
+        h.accepts = true
+        h.loop.onFrame("f4", 40)
+        assertEquals(1 to 40L, h.fed.last())
+        assertEquals(2, h.created.size)
     }
 }

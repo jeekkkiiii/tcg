@@ -87,6 +87,11 @@ private val CornerSaver = Saver<List<Pt>?, FloatArray>(
     restore = { a -> if (a.size == 8) List(4) { Pt(a[2 * it], a[2 * it + 1]) } else null },
 )
 
+private val SizeSaver = Saver<ImageSize?, IntArray>(
+    save = { it?.let { s -> intArrayOf(s.width, s.height) } ?: IntArray(0) },
+    restore = { if (it.size == 2) ImageSize(it[0], it[1]) else null },
+)
+
 private val ZoneSaver = Saver<ZoneRect, FloatArray>(
     save = { floatArrayOf(it.left, it.top, it.right, it.bottom) },
     restore = { ZoneRect(it[0], it[1], it[2], it[3]) },
@@ -112,12 +117,16 @@ fun SetupScreen(onDone: () -> Unit, onCancel: (() -> Unit)? = null) {
     var nameA by rememberSaveable { mutableStateOf(names[Side.A] ?: "Player A") }
     var nameB by rememberSaveable { mutableStateOf(names[Side.B] ?: "Player B") }
     var still by remember { mutableStateOf<Bitmap?>(null) }
+    // The analysis frame size [corners] belong to; stored with the setup.
+    val tappedSize = rememberSaveable(stateSaver = SizeSaver) { mutableStateOf(AppGraph.setupImageSize.value) }
 
     when (step) {
         1 -> CornersStep(
             corners = corners,
+            cornersSize = tappedSize,
             onCancel = onCancel,
-            onNext = { bmp, c ->
+            onNext = { bmp, frameSize, c ->
+                tappedSize.value = frameSize
                 if (c != aspectCorners.value) {
                     aspect = SetupLogic.clampAspect(estimateTableAspect(c))
                     aspectCorners.value = c
@@ -153,7 +162,8 @@ fun SetupScreen(onDone: () -> Unit, onCancel: (() -> Unit)? = null) {
             onBack = { step = 2 },
             onSave = {
                 val c = corners.value ?: return@NamesStep
-                AppGraph.applySetup(TableSetup(c, zoneA.value, zoneB.value, SetupLogic.clampAspect(aspect)))
+                val frameSize = tappedSize.value ?: return@NamesStep
+                AppGraph.applySetup(TableSetup(c, zoneA.value, zoneB.value, SetupLogic.clampAspect(aspect)), frameSize)
                 // Compared with the names shown when setup opened, so a rename made meanwhile on a
                 // phone is not undone by an untouched field.
                 SetupLogic.renameCommands(names, nameA, nameB).forEach { AppGraph.session.apply(it, TABLET) }
@@ -167,8 +177,9 @@ fun SetupScreen(onDone: () -> Unit, onCancel: (() -> Unit)? = null) {
 @Composable
 private fun CornersStep(
     corners: MutableState<List<Pt>?>,
+    cornersSize: MutableState<ImageSize?>,
     onCancel: (() -> Unit)?,
-    onNext: (Bitmap, List<Pt>) -> Unit,
+    onNext: (Bitmap, ImageSize, List<Pt>) -> Unit,
 ) {
     val previewView = rememberPreviewView()
     val pipeline = rememberCameraPipeline(previewView)
@@ -178,7 +189,7 @@ private fun CornersStep(
 
     Box(Modifier.fillMaxSize()) {
         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
-        if (pipeline != null) CornerHandles(pipeline, corners) { error = null }
+        if (pipeline != null) CornerHandles(pipeline, corners, cornersSize) { error = null }
 
         Column(
             Modifier
@@ -209,7 +220,7 @@ private fun CornersStep(
                         val result = withContext(Dispatchers.Default) { warpedStill(p, c) }
                         busy = false
                         when (result) {
-                            is StillResult.Ok -> onNext(result.bitmap, c)
+                            is StillResult.Ok -> onNext(result.bitmap, result.frameSize, c)
                             StillResult.BadCorners -> error =
                                 "These corners don't outline an area. Put them on the play area's " +
                                 "top-left, top-right, bottom-right and bottom-left corners."
@@ -229,18 +240,29 @@ private fun overlayOutlined() = ButtonDefaults.outlinedButtonColors(
 )
 
 @Composable
-private fun CornerHandles(pipeline: CameraPipeline, corners: MutableState<List<Pt>?>, onMoved: () -> Unit) {
+private fun CornerHandles(
+    pipeline: CameraPipeline,
+    corners: MutableState<List<Pt>?>,
+    cornersSize: MutableState<ImageSize?>,
+    onMoved: () -> Unit,
+) {
     val matrix by pipeline.imageToView.collectAsState()
     val imageSize by pipeline.imageSize.collectAsState()
     val size = imageSize ?: return
     val m = matrix ?: return
 
-    // Corners from an older setup may lie outside a different-sized frame: start over then.
+    // Corners placed in a different frame size (rotated view, other resolution) mean nothing in
+    // this one, and may even lie outside it: start over from the defaults then.
     LaunchedEffect(size) {
         val c = corners.value
-        if (c == null || c.any { it.x !in 0f..size.width.toFloat() || it.y !in 0f..size.height.toFloat() }) {
+        val current = ImageSize(size.width, size.height)
+        if (c == null ||
+            !SetupLogic.cameraMatches(cornersSize.value, current) ||
+            c.any { it.x !in 0f..size.width.toFloat() || it.y !in 0f..size.height.toFloat() }
+        ) {
             corners.value = SetupLogic.defaultCorners(size.width, size.height)
         }
+        cornersSize.value = current
     }
 
     val toView = remember(m) { m.toPointTransform() }
@@ -299,7 +321,7 @@ private fun DrawScope.drawHandle(center: Offset, radius: Float) {
 }
 
 private sealed interface StillResult {
-    class Ok(val bitmap: Bitmap) : StillResult
+    class Ok(val bitmap: Bitmap, val frameSize: ImageSize) : StillResult
     data object BadCorners : StillResult
     data object NoFrame : StillResult
 }
@@ -313,16 +335,16 @@ private fun warpedStill(pipeline: CameraPipeline, corners: List<Pt>): StillResul
         return StillResult.BadCorners
     }
     try {
-        val bmp = pipeline.withLatestFrame { frame ->
+        return pipeline.withLatestFrame { frame ->
             val warped = Mat()
             try {
                 homography.warp(frame, warped)
-                createBitmap(warped.cols(), warped.rows()).also { Utils.matToBitmap(warped, it) }
+                val bmp = createBitmap(warped.cols(), warped.rows()).also { Utils.matToBitmap(warped, it) }
+                StillResult.Ok(bmp, ImageSize(frame.cols(), frame.rows()))
             } finally {
                 warped.release()
             }
-        }
-        return if (bmp == null) StillResult.NoFrame else StillResult.Ok(bmp)
+        } ?: StillResult.NoFrame
     } finally {
         homography.release()
     }

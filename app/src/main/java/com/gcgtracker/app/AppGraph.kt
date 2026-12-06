@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.Log
 import com.gcgtracker.app.persist.GameStore
 import com.gcgtracker.app.persist.launchAutosave
+import com.gcgtracker.app.setup.ImageSize
+import com.gcgtracker.app.setup.SavedSetup
 import com.gcgtracker.app.setup.SetupStore
 import com.gcgtracker.core.cards.CardDb
 import com.gcgtracker.core.game.GameSession
@@ -23,7 +25,7 @@ import org.opencv.android.OpenCVLoader
 /** App-wide singletons, created once in [GcgApp.onCreate]. */
 object AppGraph {
     private const val TAG = "AppGraph"
-    private const val AUTOSAVE_QUIET_MS = 500L
+    private const val AUTOSAVE_INTERVAL_MS = 1000L
 
     lateinit var cardDb: CardDb
         private set
@@ -43,6 +45,10 @@ object AppGraph {
     /** The saved table setup; null until the first setup is saved. */
     private val _setup = MutableStateFlow<TableSetup?>(null)
     val setup: StateFlow<TableSetup?> = _setup.asStateFlow()
+
+    /** The analysis image size [setup]'s corners were tapped in (null if unknown). */
+    private val _setupImageSize = MutableStateFlow<ImageSize?>(null)
+    val setupImageSize: StateFlow<ImageSize?> = _setupImageSize.asStateFlow()
 
     /** False if the OpenCV native library failed to load (detection and setup are unavailable). */
     var openCvReady = false
@@ -72,8 +78,9 @@ object AppGraph {
         // Cards first, then the setup, so the tracker's first id is above the restored cards'.
         gameStore.load()?.let { session.restore(it, System.currentTimeMillis()) }
         setupStore.load()?.let {
-            session.setSetup(it)
-            _setup.value = it
+            session.setSetup(it.setup)
+            _setupImageSize.value = it.imageSize
+            _setup.value = it.setup
         }
 
         server = TableServer(session, cardDb)
@@ -85,16 +92,17 @@ object AppGraph {
             }
         }
 
-        scope.launchAutosave(session.view, AUTOSAVE_QUIET_MS, onError = { Log.w(TAG, "autosave failed", it) }) {
+        scope.launchAutosave(session.view, AUTOSAVE_INTERVAL_MS, onError = { Log.w(TAG, "autosave failed", it) }) {
             withContext(storeDispatcher) { gameStore.save(session.save()) }
         }
     }
 
-    /** Stores [s], starts tracking with it and publishes it to [setup]. */
-    fun applySetup(s: TableSetup) {
+    /** Stores [s] (tapped in frames of [imageSize]), starts tracking with it and publishes it to [setup]. */
+    fun applySetup(s: TableSetup, imageSize: ImageSize) {
         session.setSetup(s)
+        _setupImageSize.value = imageSize // before the setup, so readers never pair it with a stale size
         _setup.value = s
-        scope.launch(storeDispatcher) { setupStore.save(s) }
+        scope.launch(storeDispatcher) { setupStore.save(SavedSetup(s, imageSize)) }
     }
 
     /** Saves the game now (e.g. when the app goes to the background), off the caller's thread. */

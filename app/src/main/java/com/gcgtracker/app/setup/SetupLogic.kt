@@ -86,6 +86,14 @@ object SetupLogic {
         }
     }
 
+    /**
+     * Whether frames of size [current] can use corners tapped in [tapped]. A different size (the
+     * view rotated, another resolution) makes the corners meaningless. Unknown sizes (no frame
+     * yet, or a setup saved without its size) are not treated as a mismatch.
+     */
+    fun cameraMatches(tapped: ImageSize?, current: ImageSize?): Boolean =
+        tapped == null || current == null || tapped == current
+
     /** RenameSide commands for names that changed; blank names keep the current one. */
     fun renameCommands(current: Map<Side, String>, nameA: String, nameB: String): List<Command> =
         listOf(Side.A to nameA, Side.B to nameB).mapNotNull { (side, raw) ->
