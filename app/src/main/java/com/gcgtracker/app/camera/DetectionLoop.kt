@@ -1,0 +1,85 @@
+package com.gcgtracker.app.camera
+
+import com.gcgtracker.core.track.Detection
+import com.gcgtracker.core.track.TableSetup
+
+/**
+ * Runs the card detector on each analyzed frame and feeds the result to the game session.
+ *
+ * Every call happens on the single analyzer thread, so the detector is created, used and
+ * released on that thread only: when [setup] returns a different setup than the current
+ * detector's, the old detector is released before the new one is created, and a released
+ * detector can never be used. Without a setup (or when the setup's corners are degenerate)
+ * every frame still reports an empty detection list, because the tracker ages out lost cards
+ * only when frames arrive. A frame whose detection throws is skipped (not reported as an
+ * empty table) and the failure is logged at most once per [WARN_INTERVAL_MS].
+ */
+class DetectionLoop<F>(
+    private val setup: () -> TableSetup?,
+    private val create: (TableSetup) -> Detector<F>,
+    private val onDetections: (List<Detection>, Long) -> Unit,
+    private val warn: (String, Throwable?) -> Unit,
+) {
+    interface Detector<F> {
+        fun detect(frame: F): List<Detection>
+        fun release()
+    }
+
+    private var detector: Detector<F>? = null
+    private var detectorSetup: TableSetup? = null
+    private var hasDetectorSetup = false
+    private var released = false
+    private var lastWarnMs = Long.MIN_VALUE
+
+    fun onFrame(frame: F, nowMs: Long) {
+        if (released) return
+        val dets = try {
+            val d = detectorFor(setup())
+            d?.detect(frame) ?: emptyList()
+        } catch (e: Exception) {
+            warnLimited("frame skipped: detection failed", e, nowMs)
+            return
+        }
+        onDetections(dets, nowMs)
+    }
+
+    /** Releases the detector; later frames are ignored. Call on the analyzer thread. */
+    fun release() {
+        released = true
+        dropDetector()
+    }
+
+    private fun detectorFor(s: TableSetup?): Detector<F>? {
+        if (hasDetectorSetup && s == detectorSetup) return detector
+        dropDetector()
+        detectorSetup = s
+        hasDetectorSetup = true
+        if (s == null) return null
+        detector = try {
+            create(s)
+        } catch (e: IllegalArgumentException) {
+            // Degenerate corners: remembered via detectorSetup, so this is not retried every frame.
+            warn("no detection: the table setup is unusable (${e.message})", e)
+            null
+        }
+        return detector
+    }
+
+    private fun dropDetector() {
+        val d = detector
+        detector = null
+        hasDetectorSetup = false
+        detectorSetup = null
+        d?.release()
+    }
+
+    private fun warnLimited(msg: String, e: Throwable, nowMs: Long) {
+        if (lastWarnMs != Long.MIN_VALUE && nowMs - lastWarnMs <= WARN_INTERVAL_MS) return
+        lastWarnMs = nowMs
+        warn(msg, e)
+    }
+
+    companion object {
+        const val WARN_INTERVAL_MS = 5_000L
+    }
+}
