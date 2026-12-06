@@ -1,9 +1,15 @@
 package com.gcgtracker.core.cards
 
+import java.text.Normalizer
 import kotlinx.serialization.json.Json
 
 class CardDb(cards: List<CardDef>) {
-    private val all = cards
+    private class Entry(val card: CardDef) {
+        val name = normalize(card.name)
+        val id = normalize(card.id)
+    }
+
+    private val entries = cards.map { Entry(it) }
     private val byId = cards.associateBy { it.id }
 
     fun byId(id: String): CardDef? = byId[id]
@@ -13,14 +19,16 @@ class CardDb(cards: List<CardDef>) {
      * (name, kind, ap, hp, pilotName) are collapsed to the lowest id before [limit] applies.
      */
     fun search(query: String, kinds: Set<CardKind>, limit: Int = 20): List<CardDef> {
+        if (limit <= 0) return emptyList()
         val q = normalize(query)
-        if (q.isEmpty()) return emptyList()
+        if (q.none { it.isLetterOrDigit() }) return emptyList()
         val words = q.split(' ')
-        val scored = all.asSequence()
-            .filter { it.kind in kinds }
-            .mapNotNull { card ->
-                val name = normalize(card.name)
-                val id = normalize(card.id)
+        val scored = entries.asSequence()
+            .filter { it.card.kind in kinds }
+            .mapNotNull { e ->
+                val card = e.card
+                val name = e.name
+                val id = e.id
                 if (words.any { !name.contains(it) && !id.contains(it) }) return@mapNotNull null
                 val rank = when {
                     name.startsWith(q) || id.startsWith(q) -> 0
@@ -49,8 +57,18 @@ class CardDb(cards: List<CardDef>) {
             return fromJson(stream.use { it.readBytes().toString(Charsets.UTF_8) })
         }
 
+        private val APOSTROPHES = Regex("['\u2018\u2019`]")
+        private val COMBINING_MARKS = Regex("\\p{M}+")
+        private val NON_KEPT = Regex("[^a-z0-9 -]")
+        private val SPACES = Regex(" +")
+
+        /** NFKD folds Roman numeral glyphs (U+2160 series) to ASCII and splits off accents. */
         private fun normalize(s: String): String =
-            s.lowercase().filter { it in 'a'..'z' || it in '0'..'9' || it == ' ' || it == '-' }
-                .replace(Regex(" +"), " ").trim()
+            Normalizer.normalize(s, Normalizer.Form.NFKD).lowercase()
+                .replace(APOSTROPHES, "")
+                .replace(COMBINING_MARKS, "")
+                .replace(NON_KEPT, " ")
+                .replace(SPACES, " ")
+                .trim()
     }
 }

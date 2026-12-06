@@ -36,4 +36,35 @@ class CardDbTest {
         val b = CardDb.loadBundled()
         assertEquals(1, b.search("ex base", setOf(CardKind.EX_BASE)).size)
     }
+
+    private val extra = CardDb(
+        listOf(
+            CardDef("GD01-011", "Zaku \u2161", CardKind.UNIT, 2, 2, "GD01"),
+            CardDef("ST01-005", "Red Gundam(0085)", CardKind.UNIT, 2, 2, "ST01"),
+            CardDef("ST01-006", "Z/Gundam", CardKind.UNIT, 2, 2, "ST01"),
+            CardDef("ST01-007", "Gundam Mk-\u2162", CardKind.UNIT, 2, 2, "ST01"),
+        ),
+    )
+
+    @Test fun romanNumeralGlyphsMatchAscii() {
+        assertEquals("Zaku \u2161", extra.search("zaku ii", CardKinds.TABLE).single().name)
+        assertEquals("ST01-007", extra.search("mk-iii", CardKinds.TABLE).single().id)
+    }
+
+    @Test fun bundledRomanNumeralSearch() {
+        val r = CardDb.loadBundled().search("zaku ii", CardKinds.TABLE)
+        assertTrue(r.any { "Zaku" in it.name && "\u2161" in it.name })
+    }
+
+    @Test fun nonAlphanumericQueryReturnsNothing() = assertTrue(extra.search("-", CardKinds.TABLE).isEmpty())
+
+    @Test fun nonPositiveLimitReturnsNothing() {
+        assertTrue(db.search("zaku", CardKinds.TABLE, 0).isEmpty())
+        assertTrue(db.search("zaku", CardKinds.TABLE, -1).isEmpty())
+    }
+
+    @Test fun punctuationBecomesSpace() {
+        assertEquals("ST01-005", extra.search("red gundam 0085", CardKinds.TABLE).single().id)
+        assertEquals("ST01-006", extra.search("z gundam", CardKinds.TABLE).first().id)
+    }
 }
