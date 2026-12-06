@@ -1,7 +1,7 @@
 # Gundam TCG Table Tracker — Design
 
 Date: 2026-12-06
-Status: draft, awaiting approval
+Status: draft, reviewed, awaiting approval
 
 ## Intent
 
@@ -48,8 +48,9 @@ start the game.
 
 ## Decided with the user
 
-1. **Physical setup:** the tablet is on a stand over the table, viewing the whole
-   play area for both players.
+1. **Physical setup:** the tablet is on a stand at one side of the table, tilted
+   about 45° downward, viewing the whole play area for both players. Its screen
+   faces the player on that side.
 2. **The tablet hosts the server;** phones connect through a browser.
 3. **Identification is tap-to-identify:** the app outlines each new card with a
    "?" badge, a player taps it and types part of the name, picks the card, and
@@ -59,6 +60,15 @@ start the game.
    turns; "this turn" buffs are cleared by an **End Turn** button.
 6. **Approach 1:** native Android app with a separate web page for phones (see
    Approaches).
+7. **Only cards inside two tracked areas are tracked:** at setup, a box is drawn
+   around each player's battle area and base. Resources, shields, decks, trash
+   and briefly played commands sit outside these and are ignored. A stray card
+   inside a box can be dismissed with **Ignore**.
+8. **Pilots are not tracked on camera.** They're physically tucked under the unit;
+   pairing is done in the unit's edit panel only. The unit must stay tracked when
+   its outline changes because a pilot slides under it.
+9. **Cards are English.** The database covers every released English set plus
+   tokens (EX Base, unit tokens).
 
 ## Approaches considered
 
@@ -109,11 +119,25 @@ The game state is authoritative on the tablet. Each tracked card has:
 
 ### Detection and tracking (tablet)
 
-- At the start, a setup screen shows the camera view. The player draws or adjusts
-  the line splitting the table into Player A's half and Player B's half (default:
-  a horizontal line through the middle), and names the two sides.
-- Each frame, the app finds card-shaped rectangles, using roughly the 63×88 mm
-  card ratio, sleeved or not, and their rotation.
+- **Setup (once per session, must stay quick):**
+  1. The player taps the four corners of the play area on the camera view. The
+     app uses these to correct the 45° perspective into a straight-down
+     ("top-down") view of the table. All detection, rotation and left-to-right
+     ordering work in that corrected view.
+  2. On the corrected view, the player drags one box around each player's battle
+     area and base. The box nearest the tablet defaults to Player A. Each side can
+     be named.
+  3. Setup is saved and reused next time; redoing it is only needed if the stand
+     or table moves.
+- Uses the back camera at the highest resolution that keeps tracking smooth. The
+  far side of the table is smaller and more slanted on camera, so it's the weak
+  spot for detection and the first thing to tune with real photos.
+- Each frame, the app finds card-shaped rectangles inside the two tracked areas,
+  using roughly the 63×88 mm card ratio in the corrected view, sleeved or not,
+  and their rotation. Anything outside the areas is ignored.
+- A pilot tucked under a unit changes that unit's outline (an edge sticking out).
+  Tracking has to treat this as the same unit, not lose it or create a new "?"
+  card. Pilots never get their own track.
 - Detections are matched to existing tracks frame to frame, so a card keeps its
   identity and stats as it moves or rotates.
 - Rested/active comes from the card's rotation relative to its owner's side:
@@ -121,13 +145,14 @@ The game state is authoritative on the tablet. Each tracked card has:
 - **Card leaves view:** a short grace period covers hands passing over. After
   that, every screen shows a non-blocking "Zaku II removed?" prompt with
   **Removed** / **Still here**. Nothing is dropped silently.
-- **Re-linking:** if an unidentified card appears where a lost card was, it is
-  re-linked automatically. If a card moves while out of view, tapping the new
+- **Re-linking:** if an unidentified card appears where a lost card was, within
+  the grace period, it is re-linked automatically. After the grace period, it is
+  only offered as a suggestion, never linked silently. If a card moves while out of view, tapping the new
   "?" card offers "Is this Zaku II (lost)?" first.
 
 ### Tablet screen
 
-- Full-screen live camera with a label anchored to each card, for example
+- Full-screen live camera (as the camera sees it, angled) with a label anchored to each card, for example
   `AP 4 · HP 3/5`, with buffed numbers in green, reduced numbers in red, a
   damage marker, and a rested icon. Unidentified cards show "?".
 - Tap a card to open the edit panel (identify, damage −/+, pilot, buffs, rested
@@ -167,7 +192,7 @@ the same positions on restart.
 - **Build environment:** the cloud workspace can't reach Google's Android SDK
   download host, so the APK is built by GitHub Actions on this repository and
   downloaded from there. OpenCV and the other Maven dependencies are reachable.
-- **Card database source:** the official card list is at gundam-gcg.com, which
+- **Card database source:** the official English card list is at gundam-gcg.com, which
   this workspace's network currently blocks. Either the host gets allowed here,
   or the card list is fetched by a GitHub Actions job. The custom card option
   always works regardless.
@@ -176,8 +201,19 @@ the same positions on restart.
   from it will likely be needed to tune detection.
 - Detection works best when the cards contrast with the surface under them. A
   busy, card-colored playmat makes it harder.
+- The 45° angle means far-side cards are seen at lower resolution and stronger
+  slant than near-side ones.
 
 ## Left to the builder
+
+Calls already made by the designer (not by the user), for the user to check:
+- Back camera, not the front.
+- Any phone can edit any card; no per-side locking. Changes are logged with who
+  made them, and Undo reverts the most recent change.
+- Phones can also identify "?" cards.
+- Tablet shows a QR code to join.
+- Auto re-link only within the grace period.
+- Game state saved after every change.
 
 - Language and libraries. Expected: Kotlin, CameraX, OpenCV, an embedded
   Ktor server with WebSockets, Jetpack Compose for the tablet UI, and plain
