@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +54,7 @@ fun TableScreen(onOpenSetup: () -> Unit) {
         Column(
             Modifier
                 .align(Alignment.Center)
+                .safeDrawingPadding()
                 .background(Color(0xCC000000), RoundedCornerShape(12.dp))
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -79,6 +81,7 @@ private val NO_SIZE = MutableStateFlow<Size?>(null)
 fun CameraChangedBanner(onOpenSetup: () -> Unit, modifier: Modifier = Modifier) {
     Row(
         modifier
+            .safeDrawingPadding()
             .padding(16.dp)
             .background(Color(0xFFB71C1C), RoundedCornerShape(8.dp))
             .padding(horizontal = 16.dp, vertical = 8.dp),

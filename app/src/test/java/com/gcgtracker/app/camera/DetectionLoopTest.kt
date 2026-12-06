@@ -30,6 +30,8 @@ class DetectionLoopTest {
 
     private class Harness(var current: TableSetup?, val failCreateFor: Float? = null, val failDetect: Boolean = false) {
         var accepts = true
+        var transientCreateFailures = 0
+        var createCalls = 0
         val log = mutableListOf<String>()
         val fed = mutableListOf<Pair<Int, Long>>()
         val warnings = mutableListOf<String>()
@@ -38,7 +40,12 @@ class DetectionLoopTest {
             setup = { current },
             frameAccepted = { accepts },
             create = { s ->
+                createCalls++
                 if (s.corners[0].x == failCreateFor) throw IllegalArgumentException("degenerate")
+                if (transientCreateFailures > 0) {
+                    transientCreateFailures--
+                    throw IllegalStateException("native allocation failed")
+                }
                 FakeDetector(s, log, failDetect).also { created += it }
             },
             onDetections = { dets, now -> fed += dets.size to now },
@@ -134,5 +141,19 @@ class DetectionLoopTest {
         h.loop.onFrame("f4", 40)
         assertEquals(1 to 40L, h.fed.last())
         assertEquals(2, h.created.size)
+    }
+
+    @Test
+    fun unexpectedCreateFailureIsRetriedOnALaterFrame() {
+        val h = Harness(current = setup(0f))
+        h.transientCreateFailures = 1
+        h.loop.onFrame("f1", 10)
+        assertTrue(h.fed.isEmpty(), "the failed frame is skipped, not reported as an empty table")
+        assertEquals(1, h.warnings.size)
+        h.loop.onFrame("f2", 20)
+        assertEquals(listOf(1 to 20L), h.fed)
+        assertEquals(2, h.createCalls)
+        h.loop.onFrame("f3", 30)
+        assertEquals(2, h.createCalls, "a working detector is reused")
     }
 }

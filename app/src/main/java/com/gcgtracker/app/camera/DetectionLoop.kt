@@ -12,7 +12,8 @@ import com.gcgtracker.core.track.TableSetup
  * detector can never be used. Without a setup (or when the setup's corners are degenerate)
  * every frame still reports an empty detection list, because the tracker ages out lost cards
  * only when frames arrive. A frame whose detection throws is skipped (not reported as an
- * empty table) and the failure is logged at most once per [WARN_INTERVAL_MS].
+ * empty table) and the failure is logged at most once per [WARN_INTERVAL_MS]; the same goes for
+ * an unexpected failure to create the detector, which is retried on the next frame.
  *
  * A frame for which [frameAccepted] is false (e.g. its size no longer matches the setup's) is
  * dropped entirely: no detection and no report, so a stale setup neither invents cards nor ages
@@ -58,20 +59,28 @@ class DetectionLoop<F>(
         dropDetector()
     }
 
+    /**
+     * The detector for [s], created if needed. The result is remembered for [s] only when
+     * creation succeeds or the setup is unusable (IllegalArgumentException: degenerate corners,
+     * not retried). Any other failure propagates and creation is retried on a later frame.
+     */
     private fun detectorFor(s: TableSetup?): Detector<F>? {
         if (hasDetectorSetup && s == detectorSetup) return detector
         dropDetector()
+        val created = if (s == null) {
+            null
+        } else {
+            try {
+                create(s)
+            } catch (e: IllegalArgumentException) {
+                warn("no detection: the table setup is unusable (${e.message})", e)
+                null
+            }
+        }
+        detector = created
         detectorSetup = s
         hasDetectorSetup = true
-        if (s == null) return null
-        detector = try {
-            create(s)
-        } catch (e: IllegalArgumentException) {
-            // Degenerate corners: remembered via detectorSetup, so this is not retried every frame.
-            warn("no detection: the table setup is unusable (${e.message})", e)
-            null
-        }
-        return detector
+        return created
     }
 
     private fun dropDetector() {

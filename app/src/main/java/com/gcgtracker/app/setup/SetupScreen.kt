@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -194,6 +195,7 @@ private fun CornersStep(
         Column(
             Modifier
                 .align(Alignment.TopCenter)
+                .safeDrawingPadding()
                 .padding(16.dp)
                 .background(Color(0xCC000000), RoundedCornerShape(8.dp))
                 .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -206,6 +208,7 @@ private fun CornersStep(
         Row(
             Modifier
                 .align(Alignment.BottomEnd)
+                .safeDrawingPadding()
                 .padding(16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -363,7 +366,11 @@ private fun AreasStep(
     onNext: () -> Unit,
 ) {
     val image = remember(still) { still.asImageBitmap() }
-    Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+    // The still and its zone canvas share one box, so insetting the whole step keeps them aligned.
+    Row(
+        Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.Center) {
             // The still was warped at one aspect; showing it stretched to another is exactly the
             // warp for that aspect (only the vertical scale differs).
@@ -465,7 +472,7 @@ private fun NamesStep(
     onBack: () -> Unit,
     onSave: () -> Unit,
 ) {
-    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), contentAlignment = Alignment.Center) {
         Column(Modifier.widthIn(max = 480.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("Who is playing?", style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(
