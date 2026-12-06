@@ -44,7 +44,6 @@ const pageErrors = [];
 async function phone(seat) {
   const ctx = await browser.newContext({ viewport: VIEWPORT });
   const page = await ctx.newPage();
-  pageErrors.length = 0;
   page.on('pageerror', (e) => pageErrors.push(e.message));
   await page.goto(URL_);
   await page.getByTestId('seat-' + seat).click();
@@ -83,7 +82,7 @@ test('picks seat and shows own side at bottom', async () => {
   await a.getByTestId('edit-panel').waitFor();
   assert(await a.getByTestId('dmg-plus').count() === 1 && await a.getByTestId('buff-hp-plus').count() === 1, 'base has damage and HP buff');
   for (const id of ['buff-ap-plus', 'buff-ap-minus', 'rested-auto']) assert(await a.getByTestId(id).count() === 0, id + ' absent for base');
-  assert(!(await a.getByTestId('pilot-search').isVisible()), 'pilot-search hidden for base');
+  assert(await a.getByTestId('pilot-search').evaluate((e) => e.closest('[hidden]') !== null), 'pilot section hidden for base');
   // seat is remembered across reloads
   await a.reload();
   await a.getByTestId('turn').waitFor();
@@ -152,6 +151,7 @@ const only = process.argv[2];
 for (const { name, fn } of tests) {
   if (only && !name.includes(only)) continue;
   try {
+    pageErrors.length = 0;
     await startServer();
     await fn();
     assert(!pageErrors.length, 'page errors: ' + pageErrors.join('; '));
