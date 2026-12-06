@@ -1,0 +1,173 @@
+package com.gcgtracker.core.track
+
+import com.gcgtracker.core.game.Side
+import com.gcgtracker.core.track.TrackEvent.Appeared
+import com.gcgtracker.core.track.TrackEvent.Lost
+import com.gcgtracker.core.track.TrackEvent.Moved
+import com.gcgtracker.core.track.TrackEvent.RestedChanged
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** Zone B is the far half (y small), zone A the near half (y → 1 is the tablet's edge). */
+val testSetup = TableSetup(
+    corners = listOf(Pt(0f, 0f), Pt(1000f, 0f), Pt(1000f, 700f), Pt(0f, 700f)),
+    zoneA = ZoneRect(0f, .55f, 1f, 1f),
+    zoneB = ZoneRect(0f, 0f, 1f, .45f),
+    tableAspect = 1.6f,
+)
+
+fun det(x: Float, y: Float, deg: Float = 0f) = Detection(Pt(x, y), .08f, .057f, deg)
+
+/** Feeds frames 100 ms apart. */
+class Frames(val tracker: Tracker = Tracker(testSetup), var now: Long = 0L) {
+    fun step(vararg d: Detection): List<TrackEvent> = step(d.toList())
+    fun step(d: List<Detection>): List<TrackEvent> = tracker.update(d, now).also { now += 100 }
+}
+
+class TrackerTest {
+    private fun Frames.confirm(vararg d: Detection): List<Appeared> {
+        val all = (1..3).flatMap { step(*d) }
+        return all.filterIsInstance<Appeared>().also { assertEquals(d.size, it.size, "$all") }
+    }
+
+    @Test fun confirmsAfterThreeFrames() {
+        val f = Frames()
+        assertEquals(emptyList(), f.step(det(.5f, .8f)))
+        assertEquals(emptyList(), f.step(det(.5f, .8f)))
+        val ev = f.step(det(.5f, .8f))
+        assertEquals(1, ev.size, "$ev")
+        val a = ev.single() as Appeared
+        assertEquals(Side.A, a.side)
+        assertEquals(.5f, a.center.x, 1e-4f)
+        assertEquals(.8f, a.center.y, 1e-4f)
+        assertEquals(false, a.rested)
+        assertEquals(.08f, a.longSide, 1e-4f)
+        assertEquals(1, a.id)
+    }
+
+    @Test fun sideBForFarZone() {
+        val f = Frames()
+        val a = f.confirm(det(.5f, .2f)).single()
+        assertEquals(Side.B, a.side)
+    }
+
+    @Test fun outsideZonesIgnored() {
+        val f = Frames()
+        repeat(10) { assertEquals(emptyList(), f.step(det(.5f, .5f))) }
+    }
+
+    @Test fun tentativeTrackMissingAFrameIsDiscarded() {
+        val f = Frames()
+        f.step(det(.5f, .8f)); f.step(det(.5f, .8f))
+        assertEquals(emptyList(), f.step())
+        assertEquals(emptyList(), f.step(det(.5f, .8f)))
+        assertEquals(emptyList(), f.step(det(.5f, .8f)))
+        assertEquals(1, f.step(det(.5f, .8f)).filterIsInstance<Appeared>().size)
+    }
+
+    @Test fun handSweepCausesNoLossOrGhosts() {
+        val f = Frames()
+        val cards = listOf(det(.3f, .8f), det(.5f, .8f), det(.7f, .2f))
+        val ids = f.confirm(*cards.toTypedArray()).map { it.id }.toSet()
+        assertEquals(3, ids.size)
+        repeat(3) { assertEquals(emptyList(), f.step(cards)) }
+
+        val during = mutableListOf<TrackEvent>()
+        repeat(20) { i ->
+            // The hand itself is detected as a card-like blob for 2 frames, away from the cards.
+            during += if (i == 9 || i == 10) f.step(det(.9f, .65f)) else f.step()
+        }
+        assertEquals(emptyList(), during)
+
+        val after = (1..5).flatMap { f.step(cards.map { it.copy(center = Pt(it.center.x + .005f, it.center.y)) }) }
+        assertTrue(after.all { it is Moved }, "$after")
+        assertTrue(after.all { (it as Moved).id in ids }, "$after")
+        // ...and the tracks stay alive long after the grace period would have run out.
+        repeat(40) { assertTrue(f.step(cards).none { it is Lost || it is Appeared }) }
+    }
+
+    @Test fun lostAfterGrace() {
+        val f = Frames()
+        val id = f.confirm(det(.5f, .8f)).single().id
+        // last seen at t=200; now 300. Grace runs out after t = 3200.
+        while (f.now <= 3200) assertEquals(emptyList(), f.step(), "t=${f.now}")
+        assertEquals(3300, f.now)
+        assertEquals(listOf<TrackEvent>(Lost(id)), f.step())
+        repeat(50) { assertEquals(emptyList(), f.step()) }
+    }
+
+    @Test fun seenAgainWithinGraceKeepsId() {
+        val f = Frames()
+        val id = f.confirm(det(.5f, .8f)).single().id
+        repeat(25) { f.step() }
+        assertEquals(emptyList(), f.step(det(.5f, .8f)))
+        val ev = f.step(det(.53f, .8f))
+        val m = ev.single() as Moved
+        assertEquals(id, m.id)
+        assertEquals(.515f, m.center.x, 1e-4f)
+    }
+
+    @Test fun adjacentCardsKeepIdentity() {
+        val f = Frames()
+        val (a, b) = f.confirm(det(.40f, .8f), det(.47f, .8f)).sortedBy { it.center.x }
+        val last = mutableMapOf(a.id to a.center.x, b.id to b.center.x)
+        fun record(ev: List<TrackEvent>) {
+            assertTrue(ev.none { it is Appeared || it is Lost }, "$ev")
+            ev.filterIsInstance<Moved>().forEach { last[it.id] = it.center.x }
+        }
+        for (i in 1..10) record(f.step(det(.40f + .02f * i, .8f), det(.47f + .02f * i, .8f)))
+        repeat(5) { record(f.step(det(.60f, .8f), det(.67f, .8f))) }
+        assertTrue(abs(last.getValue(a.id) - .60f) < .015f, "a ended at ${last[a.id]}")
+        assertTrue(abs(last.getValue(b.id) - .67f) < .015f, "b ended at ${last[b.id]}")
+    }
+
+    @Test fun restedNeedsStableFrames() {
+        val f = Frames()
+        val id = f.confirm(det(.5f, .8f)).single().id
+        assertTrue(f.step(det(.5f, .8f, 90f)).none { it is RestedChanged })
+        assertTrue(f.step(det(.5f, .8f, 90f)).none { it is RestedChanged })
+        assertEquals(listOf<TrackEvent>(RestedChanged(id, true)), f.step(det(.5f, .8f, 90f)))
+        // One noisy frame does not flip it back.
+        assertEquals(emptyList(), f.step(det(.5f, .8f, 10f)))
+        assertEquals(emptyList(), f.step(det(.5f, .8f, 88f)))
+        assertEquals(emptyList(), f.step(det(.5f, .8f, 0f)))
+        assertEquals(emptyList(), f.step(det(.5f, .8f, 0f)))
+        assertEquals(listOf<TrackEvent>(RestedChanged(id, false)), f.step(det(.5f, .8f, 0f)))
+    }
+
+    @Test fun restedAtConfirmationIsReportedInAppeared() {
+        val f = Frames()
+        assertEquals(true, f.confirm(det(.5f, .8f, 92f)).single().rested)
+        val g = Frames()
+        assertEquals(true, g.confirm(det(.5f, .8f, -88f)).single().rested) // same axis as 92°
+    }
+
+    @Test fun pilotTuckedUnderKeepsTrack() {
+        val f = Frames()
+        f.confirm(det(.5f, .8f))
+        val bigger = Detection(Pt(.5f, .8f), .088f, .064f, 0f)
+        repeat(10) {
+            val ev = f.step(bigger)
+            assertTrue(ev.none { it is Lost || it is Appeared }, "$ev")
+        }
+        repeat(40) { assertTrue(f.step(bigger).none { it is Lost || it is Appeared }) }
+    }
+
+    @Test fun overlappingZonesPickNearerCenter() {
+        val setup = testSetup.copy(zoneA = ZoneRect(0f, .4f, 1f, 1f), zoneB = ZoneRect(0f, 0f, 1f, .6f))
+        val f = Frames(Tracker(setup))
+        val (low, high) = f.confirm(det(.2f, .58f), det(.8f, .42f)).sortedBy { it.center.y }
+        assertEquals(Side.B, low.side)  // y .42: zone B center .3, zone A center .7
+        assertEquals(Side.A, high.side) // y .58
+    }
+
+    @Test fun idsStartAtFirstIdAndIncrease() {
+        val f = Frames(Tracker(testSetup, TrackerConfig(), firstId = 42))
+        val first = f.confirm(det(.2f, .8f)).single().id
+        val second = (1..3).flatMap { f.step(det(.2f, .8f), det(.6f, .8f)) }.filterIsInstance<Appeared>().single().id
+        assertEquals(42, first)
+        assertEquals(43, second)
+    }
+}

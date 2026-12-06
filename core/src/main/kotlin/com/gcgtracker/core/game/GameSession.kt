@@ -4,6 +4,12 @@ import com.gcgtracker.core.cards.CardDb
 import com.gcgtracker.core.cards.CardDef
 import com.gcgtracker.core.cards.CardKind
 import com.gcgtracker.core.cards.CardKinds
+import com.gcgtracker.core.track.Detection
+import com.gcgtracker.core.track.Pt
+import com.gcgtracker.core.track.TableSetup
+import com.gcgtracker.core.track.TrackEvent
+import com.gcgtracker.core.track.Tracker
+import com.gcgtracker.core.track.TrackerConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +42,8 @@ class GameSession(
     private var customSeq = 0
     private val log = ArrayDeque<LogEntry>()
     private val undo = ArrayDeque<UndoEntry>()
+    private val trackerCfg = TrackerConfig()
+    private var tracker: Tracker? = null
 
     private val _view = MutableStateFlow(build())
     val view: StateFlow<GameView> = _view.asStateFlow()
@@ -43,6 +51,33 @@ class GameSession(
     fun putCard(card: TableCard) = synchronized(lock) {
         cards[card.trackId] = card
         bump()
+    }
+
+    /**
+     * Starts tracking with a new table setup. Earlier tracks mean nothing in the new geometry:
+     * unidentified and ignored cards are dropped; identified cards become HIDDEN (RESTORING ones
+     * stay RESTORING) so their stats survive and can be re-linked. Not logged, not undoable.
+     */
+    fun setSetup(setup: TableSetup) = synchronized(lock) {
+        val maxUsed = (cards.keys.asSequence() + undo.asSequence().flatMap { it.before.keys }).maxOrNull() ?: 0
+        val firstId = maxOf(maxUsed + 1, tracker?.nextId ?: 1)
+        tracker = Tracker(setup, trackerCfg, firstId)
+        for ((id, c) in cards.entries.toList()) {
+            when {
+                c.card == null || c.ignored -> cards.remove(id)
+                c.status != TrackStatus.RESTORING ->
+                    cards[id] = c.copy(status = TrackStatus.HIDDEN, suggestedLink = null)
+            }
+        }
+        bump()
+    }
+
+    /** Feeds one frame's detections to the tracker. Not logged, not undoable; bumps only on change. */
+    fun onDetections(dets: List<Detection>, nowMs: Long) = synchronized(lock) {
+        val t = tracker ?: return@synchronized
+        var changed = false
+        for (e in t.update(dets, nowMs)) changed = onTrackEvent(e) || changed
+        if (changed) bump()
     }
 
     fun apply(cmd: Command, who: String): Result<Unit> = synchronized(lock) {
@@ -95,6 +130,45 @@ class GameSession(
         while (undo.size > 100) undo.removeFirst()
         addLog(who, "$who: $text")
         bump()
+    }
+
+    /** Applies one tracker event to [cards]; returns whether anything changed. */
+    private fun onTrackEvent(e: TrackEvent): Boolean = when (e) {
+        is TrackEvent.Appeared -> {
+            val reach = trackerCfg.relinkFactor * e.longSide
+            fun nearest(statuses: Set<TrackStatus>) = cards.values
+                .filter { it.status in statuses && !it.ignored }
+                .map { it to Pt(it.x, it.y).dist(e.center) }
+                .filter { it.second < reach }
+                .minByOrNull { it.second }?.first
+            val fresh = TableCard(e.id, e.side, e.center.x, e.center.y, detectedRested = e.rested)
+            val restoring = nearest(setOf(TrackStatus.RESTORING))
+            cards[e.id] = if (restoring != null) {
+                cards.remove(restoring.trackId)
+                fresh.withStatsFrom(restoring)
+            } else {
+                fresh.copy(suggestedLink = nearest(setOf(TrackStatus.LOST, TrackStatus.HIDDEN))?.trackId)
+            }
+            true
+        }
+        is TrackEvent.Moved -> updateCard(e.id) { it.copy(x = e.center.x, y = e.center.y) }
+        is TrackEvent.RestedChanged -> updateCard(e.id) { it.copy(detectedRested = e.rested) }
+        is TrackEvent.Lost -> {
+            val c = cards[e.id]
+            when {
+                c == null -> false
+                c.card == null || c.ignored -> { cards.remove(e.id); true }
+                else -> updateCard(e.id) { it.copy(status = TrackStatus.LOST) }
+            }
+        }
+    }
+
+    private inline fun updateCard(id: Int, f: (TableCard) -> TableCard): Boolean {
+        val c = cards[id] ?: return false
+        val n = f(c)
+        if (n == c) return false
+        cards[id] = n
+        return true
     }
 
     private fun fmt(n: Int) = if (n < 0) "$MINUS${-n}" else "+$n"
