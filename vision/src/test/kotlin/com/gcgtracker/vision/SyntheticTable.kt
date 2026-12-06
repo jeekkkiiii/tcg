@@ -18,7 +18,9 @@ import kotlin.math.sin
  * A card to draw on the synthetic table. [x], [y] are normalized table coordinates of its center
  * (y = 1 at the tablet's edge); [deg] is the long axis's angle from the vertical (0 = upright,
  * 90 = rested). With [overlap], a second card (a tucked pilot) lies underneath, shifted
- * [overlapOffset] table heights upward.
+ * [overlapOffset] table heights upward. [long] is the long side in table heights. Without [rim], the
+ * white face meets whatever is next to it directly, so two such cards placed edge to edge show no
+ * edge between them (touching white-bordered cards under soft light).
  */
 data class SynthCard(
     val x: Float,
@@ -26,6 +28,8 @@ data class SynthCard(
     val deg: Float,
     val overlap: Boolean = false,
     val overlapOffset: Float = SyntheticTable.PILOT_OFFSET,
+    val long: Float = SyntheticTable.CARD_LONG,
+    val rim: Boolean = true,
 )
 
 /**
@@ -35,13 +39,18 @@ data class SynthCard(
  * perspective-warped so its corners land on the given image corners (TL, TR, BR, BL), and
  * Gaussian sensor noise (fixed seed) is added to the whole frame.
  *
- * Card size: long side = [CARD_LONG] × table height (0.09, i.e. 8.8 cm cards on a table area
+ * Card size: by default long side = [CARD_LONG] × table height (0.09, i.e. 8.8 cm cards on a table area
  * about 1 m deep; a card is ~3.6 % of the long side by ~5.6 % of the width at aspect 1.6), short
- * side = long × 63 / 88. A card is a near-white face with a 2 px grey rim (the card's cut edge and
- * its contact shadow, which is what separates a unit from the pilot tucked under it) and a darker
- * art box in its upper half. Only the rim → face edge is a strong Canny edge (the rim is close to
- * the table's grey level). With a 1 px rim the unit's and the pilot's edge rings touch and, at the
- * default [PILOT_OFFSET], the detector sees only their non-card-shaped union.
+ * side = long × 63 / 88. A card is a near-white face with a darker art box in its upper half and,
+ * by default, a 2 px grey rim just outside the face (the card's cut edge and contact shadow; it is
+ * what shows where a unit lies on the pilot tucked under it). The rim is drawn under the face so it
+ * never eats into the thin white border, which matters for small cards on the far side.
+ * Sensitivity (measured): with the default 0.06 pilot offset, rims of 1–2 px outside the face give
+ * one detection; at 3 px the pilot's visible strip separates and passes as a second card unless a
+ * typical-size estimate exists (it is ~0.4 × a card, so the estimate drops it).
+ *
+ * The mat sits on a light wooden table, so tapping corners outside the mat gives a strong edge
+ * ring around everything.
  */
 object SyntheticTable {
     const val TABLE_H = 1000
@@ -51,7 +60,7 @@ object SyntheticTable {
 
     val DEFAULT_CORNERS = listOf(Pt(560f, 300f), Pt(1360f, 300f), Pt(1800f, 1300f), Pt(120f, 1300f))
 
-    private val FLOOR = Scalar(70.0, 80.0, 95.0)
+    private val FLOOR = Scalar(140.0, 165.0, 190.0) // light wooden table around the mat
     private val TABLE = Scalar(40.0, 85.0, 30.0)
     private val FACE = Scalar(232.0, 236.0, 236.0)
     private val RIM = Scalar(105.0, 105.0, 105.0)
@@ -70,8 +79,8 @@ object SyntheticTable {
         val th = TABLE_H
         val table = Mat(th, tw, CvType.CV_8UC3, TABLE)
         for (c in cards) {
-            if (c.overlap) drawCard(table, c.x * tw, (c.y - c.overlapOffset) * th, c.deg)
-            drawCard(table, c.x * tw, c.y * th, c.deg)
+            if (c.overlap) drawCard(table, c.x * tw, (c.y - c.overlapOffset) * th, c)
+            drawCard(table, c.x * tw, c.y * th, c)
         }
 
         val src = MatOfPoint2f(Point(0.0, 0.0), Point(tw.toDouble(), 0.0), Point(tw.toDouble(), th.toDouble()), Point(0.0, th.toDouble()))
@@ -94,11 +103,11 @@ object SyntheticTable {
         return frame
     }
 
-    /** Draws one card centered at ([cx], [cy]) top-down px, long axis [deg] from the vertical. */
-    private fun drawCard(img: Mat, cx: Float, cy: Float, deg: Float) {
-        val long = CARD_LONG * TABLE_H
+    /** Draws [card] centered at ([cx], [cy]) top-down px. */
+    private fun drawCard(img: Mat, cx: Float, cy: Float, card: SynthCard) {
+        val long = card.long * TABLE_H
         val short = long * CARD_RATIO
-        val t = Math.toRadians(deg.toDouble())
+        val t = Math.toRadians(card.deg.toDouble())
         // Unit vectors: along the short side (u) and toward the card's top (w).
         val ux = cos(t); val uy = sin(t)
         val wx = sin(t); val wy = -cos(t)
@@ -109,10 +118,12 @@ object SyntheticTable {
         val hs = short / 2.0
         val hl = long / 2.0
         val outline = quad(-hs, hs, -hl, hl)
+        // The rim is drawn first and the face over it, so the rim lies just outside the face and
+        // does not eat into the card's thin white border.
+        if (card.rim) Imgproc.polylines(img, listOf(outline), true, RIM, 4, Imgproc.LINE_AA)
         Imgproc.fillConvexPoly(img, outline, FACE, Imgproc.LINE_AA)
         val art = quad(-hs * 0.86, hs * 0.86, hl * 0.05, hl * 0.84)
         Imgproc.fillConvexPoly(img, art, ART, Imgproc.LINE_AA)
-        Imgproc.polylines(img, listOf(outline), true, RIM, 2, Imgproc.LINE_AA)
         outline.release(); art.release()
     }
 }

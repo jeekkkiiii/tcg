@@ -19,36 +19,66 @@ import kotlin.math.min
  * Tuning for [CardDetector]. Area fractions are relative to the warped image's area
  * (warpWidth × warpHeight); ratios are short side / long side of the minimum-area rectangle
  * (a 63 × 88 mm card is 0.716); fill is contour area / rectangle area.
+ *
+ * [minAreaFrac] is 0.0012 rather than the plan's 0.003: at table aspect 1.6 a card with a long side
+ * of 0.09 table heights covers only 0.0036 of the view, so 0.003 would lose every card once the
+ * tapped play area is ~10 % deeper. 0.0012 keeps cards down to a long side of ~0.055 table heights
+ * (a play area ~1.6 m deep); smaller blobs are not plausible cards. Blobs up to [maxAreaFrac] pass
+ * the first filter; the typical-card-size check below then decides whether a blob is one card, two
+ * touching cards, or neither.
+ *
+ * Typical card size: the median rectangle area of the last [typicalSamples] single-card
+ * detections, used once there are at least [minTypicalSamples]. Relative to it, a blob is one card
+ * at [singleMin]..[splitMin] ×, two touching cards at [splitMin]..[splitMax] ×, and dropped
+ * otherwise.
  */
 data class DetectorConfig(
-    val minAreaFrac: Float = 0.003f,
+    val minAreaFrac: Float = 0.0012f,
     val maxAreaFrac: Float = 0.05f,
     val minRatio: Float = 0.58f,
     val maxRatio: Float = 0.86f,
     val minFill: Float = 0.80f,
     val canny1: Double = 50.0,
     val canny2: Double = 150.0,
+    val singleMin: Double = 0.6,
+    val splitMin: Double = 1.7,
+    val splitMax: Double = 2.4,
+    val typicalSamples: Int = 50,
+    val minTypicalSamples: Int = 3,
 )
 
 /**
  * Finds card-shaped rectangles in camera frames, in the top-down table view.
  *
  * Pipeline: grayscale → warp to the table view → 5×5 Gaussian blur → Canny → one 3×3 dilation →
- * outer contours (RETR_EXTERNAL) → minimum-area rectangle, kept if its area, side ratio and fill
- * pass [DetectorConfig]. Edges inside a card (its art) never produce contours of their own, because
- * only the outermost outlines are taken.
+ * contour tree (RETR_TREE) → minimum-area rectangle, kept if its area, side ratio and fill pass
+ * [DetectorConfig]. The tree is walked from the outside in and stops at the first card-shaped
+ * contour on each branch, so edges inside a card (its art) never produce detections, while a
+ * non-card outline (a frame-wide ring, an over-long unit + pilot union) is looked inside. For a
+ * lone card this is the same as taking outer contours only (the plan's RETR_EXTERNAL).
+ *
+ * Touching cards: two cards placed edge to edge along their long sides (upright side by side, or
+ * rested one above the other) form one blob of about twice a card's area whose ratio (0.70) is
+ * card-like. The detector keeps a running typical single-card area (see [DetectorConfig]); a blob
+ * of [DetectorConfig.splitMin]..[DetectorConfig.splitMax] × that area is split across its long
+ * axis into two cards. The typical area comes from earlier frames; until those hold enough
+ * samples, the current frame's blobs are pooled with them. **Limitation:** with no estimate yet
+ * (e.g. the first frame shows only one touching pair), the pair is reported as one oversized
+ * card. Three or more touching cards are dropped.
  *
  * A pilot tucked under a unit either sticks out a little, so the outline is the union and still
  * card-shaped (longer, center shifted toward the pilot), or far enough that the union fails the
- * ratio test. In the second case the unit is still found when the edge between the unit and the
- * pilot separates their edge rings; the pilot's visible strip is rejected by the ratio or area test.
+ * ratio test. In the second case the unit is still found as a hole of the union, provided the
+ * edge where the unit lies on the pilot shows; the pilot's visible strip is rejected by the ratio
+ * or size test.
  *
  * Output units: [Detection.center] in normalized table coordinates; [Detection.longSide] and
  * [Detection.shortSide] in table-height units (px / warpHeight); [Detection.longAxisDeg] is the
  * long axis's angle from the warped view's vertical, folded into 0 until 180 (0 = upright,
  * 90 = sideways).
  *
- * Not thread-safe: working Mats are reused across calls. Call [release] when done.
+ * Not thread-safe: working Mats and the typical-size history are reused across calls. Call
+ * [release] when done (e.g. when the table setup changes).
  */
 class CardDetector(setup: TableSetup, private val cfg: DetectorConfig = DetectorConfig()) {
     private val homography = Homography(setup)
@@ -65,6 +95,14 @@ class CardDetector(setup: TableSetup, private val cfg: DetectorConfig = Detector
     private val blurSize = Size(5.0, 5.0)
     private val corners = arrayOfNulls<Point>(4)
 
+    /** Rectangle areas (warped px²) of recent single-card detections, oldest first. */
+    private val singleAreas = ArrayDeque<Double>()
+
+    /** A card-shaped blob in warped px; ([ux], [uy]) is the unit vector of its long axis. */
+    private class Blob(val cx: Double, val cy: Double, val long: Double, val short: Double, val ux: Double, val uy: Double) {
+        val area get() = long * short
+    }
+
     /** [frameRgba]: an RGBA (CV_8UC4) camera frame; BGR (CV_8UC3) and gray (CV_8UC1) also work. */
     fun detect(frameRgba: Mat): List<Detection> {
         when (frameRgba.type()) {
@@ -80,15 +118,94 @@ class CardDetector(setup: TableSetup, private val cfg: DetectorConfig = Detector
         Imgproc.dilate(edges, edges, kernel)
 
         val contours = ArrayList<MatOfPoint>()
-        Imgproc.findContours(edges, contours, hierarchy, Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE)
-        try {
-            return contours.mapNotNull(::toDetection)
+        Imgproc.findContours(edges, contours, hierarchy, Imgproc.RETR_TREE, Imgproc.CHAIN_APPROX_SIMPLE)
+        val blobs = try {
+            outermostCards(contours)
         } finally {
             contours.forEach { it.release() }
         }
+        return classify(blobs)
     }
 
-    private fun toDetection(contour: MatOfPoint): Detection? {
+    /**
+     * Walks the contour tree from the top: a card-shaped contour is taken and its insides (the
+     * art) are not visited. A non-card outline has its holes judged; a non-card hole is looked
+     * inside only if it is larger than any card ([DetectorConfig.maxAreaFrac]). So an outline
+     * around everything (the mat's edge just inside the tapped corners) or a unit + pilot union
+     * that is too long does not hide the cards within it, and card art is never reached.
+     *
+     * The holes of one outline are judged together: a card-shaped hole less than
+     * [DetectorConfig.singleMin] × the largest card-shaped hole beside it is dropped. That is the
+     * visible strip of a pilot next to the unit lying on it.
+     */
+    private fun outermostCards(contours: List<MatOfPoint>): List<Blob> {
+        if (contours.isEmpty()) return emptyList()
+        val tree = IntArray(contours.size * 4) // per contour: next, previous, first child, parent
+        hierarchy.get(0, 0, tree)
+        fun children(i: Int) = generateSequence(tree[i * 4 + 2].takeIf { it >= 0 }) { tree[it * 4].takeIf { n -> n >= 0 } }
+
+        val out = ArrayList<Blob>()
+        val outlines = ArrayDeque<Int>() // outer contours (not holes) still to judge
+        contours.indices.filterTo(outlines) { tree[it * 4 + 3] < 0 }
+        while (outlines.isNotEmpty()) {
+            val i = outlines.removeLast()
+            val blob = toBlob(contours[i])
+            if (blob != null) {
+                out += blob
+                continue
+            }
+            val holes = children(i).map { it to toBlob(contours[it]) }.toList()
+            val largest = holes.maxOfOrNull { it.second?.area ?: 0.0 } ?: 0.0
+            for ((hole, holeBlob) in holes) {
+                if (holeBlob == null) {
+                    // Only a hole larger than any card can hold cards; a smaller one is part of a
+                    // card (e.g. the visible strip of a pilot) and its insides are art.
+                    if (Imgproc.boundingRect(contours[hole]).area() > cfg.maxAreaFrac * warpArea) children(hole).forEach(outlines::addLast)
+                } else if (holeBlob.area >= cfg.singleMin * largest) out += holeBlob
+            }
+        }
+        return out
+    }
+
+    private fun classify(blobs: List<Blob>): List<Detection> {
+        val typical = typicalArea(blobs)
+        val out = ArrayList<Detection>()
+        for (b in blobs) {
+            val rel = if (typical == null) 1.0 else b.area / typical
+            when {
+                rel < cfg.singleMin || rel > cfg.splitMax -> Unit
+                rel < cfg.splitMin -> {
+                    out += detection(b.cx, b.cy, b.long, b.short, b.ux, b.uy)
+                    remember(b.area)
+                }
+                else -> {
+                    // Two cards side by side across the blob's long axis: each half is
+                    // blob.short long, blob.long / 2 wide, and its long axis is perpendicular.
+                    val off = b.long / 4
+                    for (s in listOf(-1.0, 1.0)) {
+                        out += detection(b.cx + s * off * b.ux, b.cy + s * off * b.uy, b.short, b.long / 2, -b.uy, b.ux)
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /** Median single-card area; the current frame's blobs fill in while history is short. */
+    private fun typicalArea(blobs: List<Blob>): Double? {
+        val samples = if (singleAreas.size >= cfg.minTypicalSamples) singleAreas.toList() else singleAreas + blobs.map { it.area }
+        if (samples.size < cfg.minTypicalSamples) return null
+        val sorted = samples.sorted()
+        val m = sorted.size / 2
+        return if (sorted.size % 2 == 1) sorted[m] else (sorted[m - 1] + sorted[m]) / 2
+    }
+
+    private fun remember(area: Double) {
+        singleAreas.addLast(area)
+        while (singleAreas.size > cfg.typicalSamples) singleAreas.removeFirst()
+    }
+
+    private fun toBlob(contour: MatOfPoint): Blob? {
         if (contour.rows() < 4) return null
         val box = Imgproc.boundingRect(contour)
         if (box.area() < cfg.minAreaFrac * warpArea) return null // the min-area rect is never larger
@@ -110,11 +227,16 @@ class CardDetector(setup: TableSetup, private val cfg: DetectorConfig = Detector
         val e1x = p1.x - p0.x; val e1y = p1.y - p0.y
         val e2x = p2.x - p1.x; val e2y = p2.y - p1.y
         val (lx, ly) = if (hypot(e1x, e1y) >= hypot(e2x, e2y)) e1x to e1y else e2x to e2y
-        val deg = Math.toDegrees(atan2(lx, -ly))
-        val folded = (((deg % 180.0) + 180.0) % 180.0).let { if (it >= 180.0) 0.0 else it }
+        val len = hypot(lx, ly)
+        return Blob(rect.center.x, rect.center.y, long, short, lx / len, ly / len)
+    }
 
+    /** All arguments in warped px; ([ux], [uy]) is the long axis direction. */
+    private fun detection(cx: Double, cy: Double, long: Double, short: Double, ux: Double, uy: Double): Detection {
+        val deg = Math.toDegrees(atan2(ux, -uy))
+        val folded = (((deg % 180.0) + 180.0) % 180.0).let { if (it >= 180.0) 0.0 else it }
         return Detection(
-            center = Pt((rect.center.x / w).toFloat(), (rect.center.y / h).toFloat()),
+            center = Pt((cx / w).toFloat(), (cy / h).toFloat()),
             longSide = (long / h).toFloat(),
             shortSide = (short / h).toFloat(),
             longAxisDeg = folded.toFloat(),
