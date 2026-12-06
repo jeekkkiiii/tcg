@@ -54,6 +54,7 @@ dependencies {
     implementation(project(":vision"))
     implementation(project(":server"))
     implementation(libs.opencv.android)
+    implementation(libs.zxing.core)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
