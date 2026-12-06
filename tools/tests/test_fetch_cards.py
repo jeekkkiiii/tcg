@@ -32,6 +32,13 @@ class FetchCardsTest(unittest.TestCase):
         self.assertEqual(c["kind"], "TOKEN_UNIT")
         self.assertEqual(c["set"], "GD01")
 
+    def test_set_fallback_without_where_to_get_it(self):
+        import re
+        html = re.sub(r'<dt class="dataTit">Where to get it</dt>\s*<dd[^>]*>.*?</dd>', "", fx("T-011"), flags=re.S)
+        self.assertNotIn("Where to get it", html)
+        c = parse_detail(html, "T-011")
+        self.assertEqual((c["kind"], c["set"]), ("TOKEN_UNIT", "T"))
+
     def test_skipped(self):
         self.assertIsNone(parse_detail(fx("GD01-100"), "GD01-100"))
         self.assertIsNone(parse_detail(fx("R-002"), "R-002"))

@@ -85,12 +85,11 @@ def parse_detail(html, card_id):
         kind = KINDS[typ]
     else:
         return None
-    if kind in ("TOKEN_UNIT", "EX_BASE"):
-        if not where:
-            return None
-        set_code = where.group(1)
+    prefix = card_id.split("-")[0]
+    if kind in ("TOKEN_UNIT", "EX_BASE") or prefix in ("T", "R"):
+        set_code = where.group(1) if where else prefix
     else:
-        set_code = card_id.split("-")[0]
+        set_code = prefix
     return {"id": card_id, "name": name, "kind": kind, "ap": _num(f.get("AP")),
             "hp": _num(f.get("HP")), "set": set_code, "pilotName": pilot}
 
@@ -132,8 +131,10 @@ def main():
             variants.setdefault(base_id, raws)
     print("card ids:", len(variants), file=sys.stderr)
     cards = {}
+    skipped = 0
     for i, (cid, raws) in enumerate(sorted(variants.items())):
         card = None
+        body = ""
         for raw in raws:
             body = cached("detail_" + raw, lambda raw=raw: http(BASE + "detail.php?detailSearch=" + raw), True)
             card = parse_detail(body, cid)
@@ -141,6 +142,17 @@ def main():
                 break
         if card:
             cards[cid] = card
+        else:
+            reason = None
+            if not body:
+                reason = "no page for any variant (404/empty)"
+            elif not re.search(r'<h1 class="cardName">', body):
+                reason = "page has no card name"
+            elif _fields(body).get("TYPE") in KINDS:
+                reason = "tracked TYPE %s failed to parse" % _fields(body).get("TYPE")
+            if reason:
+                skipped += 1
+                print("skipped %s: %s" % (cid, reason))
         if i % 200 == 0:
             print(i, "/", len(variants), file=sys.stderr)
     out = [cards[k] for k in sorted(cards)]
@@ -151,6 +163,7 @@ def main():
     for c in out:
         counts[c["kind"]] = counts.get(c["kind"], 0) + 1
     print(len(out), "cards", counts)
+    print("skipped (unexpected):", skipped)
 
 
 if __name__ == "__main__":

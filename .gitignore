@@ -5,3 +5,4 @@ tools/.cache/
 *.apk
 .idea/
 .kotlin/
+__pycache__/
