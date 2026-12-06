@@ -31,6 +31,16 @@ import kotlin.math.min
  * detections, used once there are at least [minTypicalSamples]. Relative to it, a blob is one card
  * at [singleMin]..[splitMin] ×, two touching cards at [splitMin]..[splitMax] ×, and dropped
  * otherwise.
+ *
+ * Recovery: a wrong estimate sustains itself (only blobs it calls single feed it). If the first
+ * frames show only touching pairs, real cards later read as half-size and are dropped; if they
+ * show small card-shaped blobs, real cards read as pairs and are split. So the history is
+ * cleared after [resetAfterFrames] consecutive frames that have card-shaped blobs but none judged
+ * single; the next frame bootstraps a new estimate. Frames with no card-shaped blob leave the
+ * count unchanged.
+ *
+ * [holdsCardsMin]: a non-card hole (e.g. a zone outline printed on the playmat) is searched for
+ * cards when its area exceeds this × the typical card area (or [maxAreaFrac] with no estimate).
  */
 data class DetectorConfig(
     val minAreaFrac: Float = 0.0012f,
@@ -45,6 +55,8 @@ data class DetectorConfig(
     val splitMax: Double = 2.4,
     val typicalSamples: Int = 50,
     val minTypicalSamples: Int = 3,
+    val resetAfterFrames: Int = 15,
+    val holdsCardsMin: Double = 1.2,
 )
 
 /**
@@ -98,12 +110,18 @@ class CardDetector(setup: TableSetup, private val cfg: DetectorConfig = Detector
     /** Rectangle areas (warped px²) of recent single-card detections, oldest first. */
     private val singleAreas = ArrayDeque<Double>()
 
+    /** Consecutive frames with card-shaped blobs but no single card (see [DetectorConfig.resetAfterFrames]). */
+    private var framesWithoutSingle = 0
+
     /** A card-shaped blob in warped px; ([ux], [uy]) is the unit vector of its long axis. */
     private class Blob(val cx: Double, val cy: Double, val long: Double, val short: Double, val ux: Double, val uy: Double) {
         val area get() = long * short
     }
 
-    /** [frameRgba]: an RGBA (CV_8UC4) camera frame; BGR (CV_8UC3) and gray (CV_8UC1) also work. */
+    /**
+     * [frameRgba]: an RGBA (CV_8UC4) camera frame. Gray (CV_8UC1) and 3-channel (CV_8UC3) frames also
+     * work; 3-channel frames are assumed to be in BGR order (OpenCV's default, used by the tests).
+     */
     fun detect(frameRgba: Mat): List<Detection> {
         when (frameRgba.type()) {
             CvType.CV_8UC4 -> Imgproc.cvtColor(frameRgba, gray, Imgproc.COLOR_RGBA2GRAY)
@@ -120,7 +138,7 @@ class CardDetector(setup: TableSetup, private val cfg: DetectorConfig = Detector
         val contours = ArrayList<MatOfPoint>()
         Imgproc.findContours(edges, contours, hierarchy, Imgproc.RETR_TREE, Imgproc.CHAIN_APPROX_SIMPLE)
         val blobs = try {
-            outermostCards(contours)
+            outermostCards(contours, median(singleAreas.takeIf { it.size >= cfg.minTypicalSamples }))
         } finally {
             contours.forEach { it.release() }
         }
@@ -130,20 +148,23 @@ class CardDetector(setup: TableSetup, private val cfg: DetectorConfig = Detector
     /**
      * Walks the contour tree from the top: a card-shaped contour is taken and its insides (the
      * art) are not visited. A non-card outline has its holes judged; a non-card hole is looked
-     * inside only if it is larger than any card ([DetectorConfig.maxAreaFrac]). So an outline
-     * around everything (the mat's edge just inside the tapped corners) or a unit + pilot union
-     * that is too long does not hide the cards within it, and card art is never reached.
+     * inside only if it can hold a card: larger than [DetectorConfig.holdsCardsMin] × [typical]
+     * (the typical card area from earlier frames), or than [DetectorConfig.maxAreaFrac] without
+     * one. So an outline around everything (the mat's edge just inside the tapped corners), a
+     * printed zone outline, or a unit + pilot union that is too long does not hide the cards
+     * within it, and card art is never reached.
      *
-     * The holes of one outline are judged together: a card-shaped hole less than
-     * [DetectorConfig.singleMin] × the largest card-shaped hole beside it is dropped. That is the
-     * visible strip of a pilot next to the unit lying on it.
+     * A card-shaped hole smaller than [DetectorConfig.singleMin] × [typical] (without an estimate:
+     * × the largest card-shaped hole beside it) is dropped. That is the visible strip of a pilot
+     * next to the unit lying on it.
      */
-    private fun outermostCards(contours: List<MatOfPoint>): List<Blob> {
+    private fun outermostCards(contours: List<MatOfPoint>, typical: Double?): List<Blob> {
         if (contours.isEmpty()) return emptyList()
         val tree = IntArray(contours.size * 4) // per contour: next, previous, first child, parent
         hierarchy.get(0, 0, tree)
         fun children(i: Int) = generateSequence(tree[i * 4 + 2].takeIf { it >= 0 }) { tree[it * 4].takeIf { n -> n >= 0 } }
 
+        val holdsCards = typical?.let { cfg.holdsCardsMin * it } ?: (cfg.maxAreaFrac * warpArea)
         val out = ArrayList<Blob>()
         val outlines = ArrayDeque<Int>() // outer contours (not holes) still to judge
         contours.indices.filterTo(outlines) { tree[it * 4 + 3] < 0 }
@@ -155,13 +176,13 @@ class CardDetector(setup: TableSetup, private val cfg: DetectorConfig = Detector
                 continue
             }
             val holes = children(i).map { it to toBlob(contours[it]) }.toList()
-            val largest = holes.maxOfOrNull { it.second?.area ?: 0.0 } ?: 0.0
+            val reference = typical ?: holes.maxOfOrNull { it.second?.area ?: 0.0 } ?: 0.0
             for ((hole, holeBlob) in holes) {
                 if (holeBlob == null) {
-                    // Only a hole larger than any card can hold cards; a smaller one is part of a
-                    // card (e.g. the visible strip of a pilot) and its insides are art.
-                    if (Imgproc.boundingRect(contours[hole]).area() > cfg.maxAreaFrac * warpArea) children(hole).forEach(outlines::addLast)
-                } else if (holeBlob.area >= cfg.singleMin * largest) out += holeBlob
+                    // A hole too small to hold a card is part of one (e.g. the visible strip of a
+                    // pilot) and its insides are art.
+                    if (Imgproc.contourArea(contours[hole]) > holdsCards) children(hole).forEach(outlines::addLast)
+                } else if (holeBlob.area >= cfg.singleMin * reference) out += holeBlob
             }
         }
         return out
@@ -170,6 +191,7 @@ class CardDetector(setup: TableSetup, private val cfg: DetectorConfig = Detector
     private fun classify(blobs: List<Blob>): List<Detection> {
         val typical = typicalArea(blobs)
         val out = ArrayList<Detection>()
+        var singles = 0
         for (b in blobs) {
             val rel = if (typical == null) 1.0 else b.area / typical
             when {
@@ -177,6 +199,7 @@ class CardDetector(setup: TableSetup, private val cfg: DetectorConfig = Detector
                 rel < cfg.splitMin -> {
                     out += detection(b.cx, b.cy, b.long, b.short, b.ux, b.uy)
                     remember(b.area)
+                    singles++
                 }
                 else -> {
                     // Two cards side by side across the blob's long axis: each half is
@@ -188,13 +211,25 @@ class CardDetector(setup: TableSetup, private val cfg: DetectorConfig = Detector
                 }
             }
         }
+        when {
+            blobs.isEmpty() -> Unit
+            singles > 0 -> framesWithoutSingle = 0
+            ++framesWithoutSingle >= cfg.resetAfterFrames -> {
+                singleAreas.clear()
+                framesWithoutSingle = 0
+            }
+        }
         return out
     }
 
     /** Median single-card area; the current frame's blobs fill in while history is short. */
     private fun typicalArea(blobs: List<Blob>): Double? {
         val samples = if (singleAreas.size >= cfg.minTypicalSamples) singleAreas.toList() else singleAreas + blobs.map { it.area }
-        if (samples.size < cfg.minTypicalSamples) return null
+        return median(samples.takeIf { it.size >= cfg.minTypicalSamples })
+    }
+
+    private fun median(samples: Collection<Double>?): Double? {
+        if (samples.isNullOrEmpty()) return null
         val sorted = samples.sorted()
         val m = sorted.size / 2
         return if (sorted.size % 2 == 1) sorted[m] else (sorted[m - 1] + sorted[m]) / 2

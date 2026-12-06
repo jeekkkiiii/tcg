@@ -9,6 +9,7 @@ import kotlin.math.hypot
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 val testSetup = TableSetup(
@@ -27,6 +28,7 @@ class HomographyTest {
             val back = h.tableToImage(h.imageToTable(p))
             assertTrue(hypot(back.x - p.x, back.y - p.y) < 0.5f, "$p -> $back")
         }
+        h.release()
     }
 
     @Test fun cornersMapToUnitSquare() {
@@ -36,11 +38,15 @@ class HomographyTest {
             val t = h.imageToTable(img)
             assertTrue(abs(t.x - table.x) < 1e-3f && abs(t.y - table.y) < 1e-3f, "$img -> $t, expected $table")
         }
+        h.release()
     }
 
     @Test fun warpHeightFollowsAspect() {
-        assertEquals(1000, Homography(testSetup).warpHeight)
-        assertEquals(500, Homography(testSetup, warpWidth = 800).warpHeight)
+        for ((width, height) in listOf(1600 to 1000, 800 to 500)) {
+            val h = Homography(testSetup, warpWidth = width)
+            assertEquals(height, h.warpHeight)
+            h.release()
+        }
     }
 
     @Test fun warpProducesTopDownView() {
@@ -55,6 +61,19 @@ class HomographyTest {
         assertTrue(onCard.average() > 200, "card face ${onCard.toList()}")
         assertTrue(offCard.average() < 100, "table ${offCard.toList()}")
         frame.release(); dst.release(); h.release()
+    }
+
+    @Test fun rejectsDegenerateCorners() {
+        val bad = mapOf(
+            "collinear" to listOf(Pt(0f, 0f), Pt(500f, 0f), Pt(1000f, 0f), Pt(0f, 700f)),
+            "repeated" to listOf(Pt(0f, 0f), Pt(0f, 0f), Pt(1000f, 700f), Pt(0f, 700f)),
+            "bow tie (BR and BL swapped)" to listOf(Pt(560f, 300f), Pt(1360f, 300f), Pt(120f, 1300f), Pt(1800f, 1300f)),
+            "concave" to listOf(Pt(0f, 0f), Pt(1000f, 0f), Pt(300f, 300f), Pt(0f, 700f)),
+            "three corners" to listOf(Pt(0f, 0f), Pt(1000f, 0f), Pt(1000f, 700f)),
+        )
+        for ((name, corners) in bad) {
+            assertFailsWith<IllegalArgumentException>(name) { Homography(testSetup.copy(corners = corners)) }
+        }
     }
 
     @Test fun estimateTableAspectIsSaneForA45DegreeView() {

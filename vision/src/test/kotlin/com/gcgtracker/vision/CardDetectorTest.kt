@@ -2,6 +2,7 @@ package com.gcgtracker.vision
 
 import com.gcgtracker.core.track.Detection
 import com.gcgtracker.core.track.Pt
+import com.gcgtracker.core.track.ZoneRect
 import org.opencv.core.Mat
 import org.opencv.imgproc.Imgproc
 import kotlin.math.abs
@@ -147,6 +148,50 @@ class CardDetectorTest {
         val ds = detector.detect(frame)
         assertEquals(3, ds.size, "$ds")
         frame.release(); detector.release()
+    }
+
+    @Test fun cardInsidePrintedZoneIsFound() {
+        // A printed zone outline of about 4 card areas with a non-card ratio (0.21 x 0.11 table heights).
+        val zone = ZoneRect(.4f, .45f, .4f + .21f / 1.6f, .56f)
+        val inside = SynthCard(zone.center.x, zone.center.y, 0f)
+        val detector = CardDetector(testSetup)
+        val warmUp = SyntheticTable.render(singles)
+        assertEquals(singles.size, detector.detect(warmUp).size) // a size estimate exists from here on
+        val frame = SyntheticTable.render(singles + inside, printed = listOf(zone))
+        val ds = detector.detect(frame)
+        assertEquals(singles.size + 1, ds.size, "$ds")
+        assertCardSized(near(ds, inside.x, inside.y, .02f))
+        warmUp.release(); frame.release(); detector.release()
+    }
+
+    /** Feeds [frame] up to [max] times; returns the 1-based call at which [ok] first held, or null. */
+    private fun firstOk(detector: CardDetector, frame: Mat, max: Int, ok: (List<Detection>) -> Boolean): Int? =
+        (1..max).firstOrNull { ok(detector.detect(frame)) }
+
+    @Test fun sizeEstimateRecoversFromPairOnlyStart() {
+        val pair = SyntheticTable.render(listOf(SynthCard(.5f - halfShortX, .7f, 0f, rim = false), SynthCard(.5f + halfShortX, .7f, 0f, rim = false)))
+        val normal = SyntheticTable.render(singles)
+        val detector = CardDetector(testSetup)
+        repeat(3) { assertEquals(1, detector.detect(pair).size) } // the pair is taken for one card
+        assertTrue(detector.detect(normal).isEmpty(), "singles read as half-size and are dropped at first")
+        val k = DetectorConfig().resetAfterFrames
+        val at = firstOk(detector, normal, k + 1) { ds -> ds.size == singles.size && ds.all { abs(it.longSide - SyntheticTable.CARD_LONG) < .015f } }
+        assertTrue(at != null, "singles never recovered within ${k + 1} frames")
+        pair.release(); normal.release(); detector.release()
+    }
+
+    @Test fun sizeEstimateRecoversFromSmallBlobStart() {
+        // Small card-shaped blobs (long .064, half a card's area) seed the estimate; real cards then look like pairs.
+        val small = SyntheticTable.render(singles.map { it.copy(long = .064f) })
+        val normal = SyntheticTable.render(singles)
+        val detector = CardDetector(testSetup)
+        repeat(3) { assertEquals(singles.size, detector.detect(small).size) }
+        assertEquals(2 * singles.size, detector.detect(normal).size, "real cards are split into phantom pairs at first")
+        val k = DetectorConfig().resetAfterFrames
+        val at = firstOk(detector, normal, k + 1) { ds -> ds.size == singles.size && ds.all { abs(it.longSide - SyntheticTable.CARD_LONG) < .015f } }
+        assertTrue(at != null, "real cards still split after ${k + 1} frames")
+        assertEquals(singles.size, detector.detect(normal).size, "stays recovered")
+        small.release(); normal.release(); detector.release()
     }
 
     @Test fun repeatedCallsReuseStateWithoutDrift() {

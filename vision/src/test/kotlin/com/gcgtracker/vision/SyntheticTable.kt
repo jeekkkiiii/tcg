@@ -1,6 +1,7 @@
 package com.gcgtracker.vision
 
 import com.gcgtracker.core.track.Pt
+import com.gcgtracker.core.track.ZoneRect
 import org.opencv.core.Core
 import org.opencv.core.CvType
 import org.opencv.core.Mat
@@ -49,6 +50,9 @@ data class SynthCard(
  * one detection; at 3 px the pilot's visible strip separates and passes as a second card unless a
  * typical-size estimate exists (it is ~0.4 × a card, so the estimate drops it).
  *
+ * [printed] zones (normalized table coordinates) are drawn as 3 px light lines on the mat, like the
+ * zone outlines printed on playmats.
+ *
  * The mat sits on a light wooden table, so tapping corners outside the mat gives a strong edge
  * ring around everything.
  */
@@ -65,6 +69,7 @@ object SyntheticTable {
     private val FACE = Scalar(232.0, 236.0, 236.0)
     private val RIM = Scalar(105.0, 105.0, 105.0)
     private val ART = Scalar(110.0, 70.0, 55.0)
+    private val PRINT = Scalar(200.0, 205.0, 200.0)
 
     fun render(
         cards: List<SynthCard>,
@@ -74,10 +79,16 @@ object SyntheticTable {
         noise: Double = 8.0,
         tableAspect: Float = 1.6f,
         seed: Long = 7L,
+        printed: List<ZoneRect> = emptyList(),
     ): Mat {
         val tw = (TABLE_H * tableAspect).roundToInt()
         val th = TABLE_H
         val table = Mat(th, tw, CvType.CV_8UC3, TABLE)
+        for (z in printed) {
+            val tl = Point(z.left * tw.toDouble(), z.top * th.toDouble())
+            val br = Point(z.right * tw.toDouble(), z.bottom * th.toDouble())
+            Imgproc.rectangle(table, tl, br, PRINT, 3, Imgproc.LINE_AA)
+        }
         for (c in cards) {
             if (c.overlap) drawCard(table, c.x * tw, (c.y - c.overlapOffset) * th, c)
             drawCard(table, c.x * tw, c.y * th, c)
