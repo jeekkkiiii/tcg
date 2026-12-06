@@ -143,19 +143,19 @@ class SessionTrackingTest {
         assertEquals(TrackStatus.LOST, s.card(zakuId).status)
         val far = s.place(.8f, .8f) // .3 away > 1.5 × .08
         assertNull(s.card(far).suggestedLink)
-        val nearVisible = s.place(.2f, .8f) // .1 from a VISIBLE card: not a candidate
+        val nearVisible = s.place(.15f, .8f) // .08 table-height units from a VISIBLE card: not a candidate
         assertNull(s.card(nearVisible).suggestedLink)
         assertEquals(TrackStatus.VISIBLE, s.card(visible).status)
     }
 
     @Test fun suggestionPicksNearestLostOrHidden() {
         val s = session()
-        val a = s.place(.45f, .8f)
+        val a = s.place(.55f, .72f)
         val b = s.place(.58f, .8f)
         s.ok(Identify(a, "U-1")); s.ok(Identify(b, "U-1"))
         s.passGrace()
         s.ok(KeepHidden(b))
-        val n = s.place(.55f, .8f) // .10 from a, .03 from b: both within 1.5 × .08
+        val n = s.place(.55f, .8f) // .08 from a, .048 from b (table-height units): both within 1.5 × .08
         assertEquals(TrackStatus.LOST, s.card(a).status)
         assertEquals(b, s.card(n).suggestedLink)
     }
@@ -206,5 +206,121 @@ class SessionTrackingTest {
         val again = s.place(.6f, .8f)
         assertTrue(again > known)
         assertEquals(known, s.card(again).suggestedLink)
+    }
+
+    @Test fun relinkDistanceIsAspectAware() {
+        val s = session()
+        val zakuId = s.place(.5f, .8f)
+        s.ok(Identify(zakuId, "U-1"))
+        s.passGrace()
+        val beside = s.place(.58f, .8f) // .08 in x = .128 table-height units > 1.5 × .08
+        assertNull(s.card(beside).suggestedLink)
+        val below = s.place(.5f, .72f) // .08 in y = .08 table-height units
+        assertEquals(zakuId, s.card(below).suggestedLink)
+    }
+
+    @Test fun lostCardSuggestsItselfToCardPutBackNearby() {
+        val s = session()
+        val old = s.place(.5f, .8f)
+        s.ok(Identify(old, "U-1"))
+        // Lifted and put back slightly off: a new track appears while the old one is still in grace.
+        val new = s.place(.535f, .8f)
+        assertEquals(TrackStatus.VISIBLE, s.card(old).status)
+        assertNull(s.card(new).suggestedLink)
+        s.frames(32, det(.535f, .8f))
+        assertEquals(TrackStatus.LOST, s.card(old).status)
+        assertEquals(old, s.card(new).suggestedLink)
+        assertTrue(s.view.value.log.size == 1, "still not logged")
+    }
+
+    @Test fun lostCardDoesNotSuggestToFarOrIdentifiedOrAlreadySuggestedCards() {
+        val s = session()
+        val old = s.place(.5f, .8f)
+        s.ok(Identify(old, "U-1"))
+        val far = s.place(.6f, .8f)       // .16 table-height units away
+        val known = s.place(.5f, .72f)    // near, but identified
+        s.ok(Identify(known, "U-1"))
+        s.frames(32, det(.6f, .8f), det(.5f, .72f))
+        assertEquals(TrackStatus.LOST, s.card(old).status)
+        assertNull(s.card(far).suggestedLink)
+        assertNull(s.card(known).suggestedLink)
+    }
+
+    @Test fun keepHiddenSuggestsToNearbyCardAndUndoRevertsIt() {
+        val s = session()
+        val old = s.place(.5f, .8f)
+        s.ok(Identify(old, "U-1"))
+        s.passGrace()
+        s.putCard(TableCard(99, Side.A, .52f, .8f))
+        s.ok(KeepHidden(old))
+        assertEquals(TrackStatus.HIDDEN, s.card(old).status)
+        assertEquals(old, s.card(99).suggestedLink)
+        s.ok(Undo)
+        assertNull(s.card(99).suggestedLink)
+    }
+
+    private fun GameSession.assertNoDanglingLinks() {
+        val ids = view.value.cards.map { it.card.trackId }.toSet()
+        for (c in cards()) c.suggestedLink?.let { assertTrue(it in ids, "card ${c.trackId} links to missing $it") }
+    }
+
+    /** A lost Zaku at (.5,.8) and an unidentified card suggesting it; returns (zaku, new). */
+    private fun GameSession.lostWithSuggestion(): Pair<Int, Int> {
+        val zakuId = place(.5f, .8f)
+        ok(Identify(zakuId, "U-1"))
+        passGrace()
+        val newId = place(.52f, .8f)
+        assertEquals(zakuId, card(newId).suggestedLink)
+        return zakuId to newId
+    }
+
+    @Test fun confirmRemovedClearsSuggestionsAndUndoRestoresThem() {
+        val s = session()
+        val (zakuId, newId) = s.lostWithSuggestion()
+        s.ok(ConfirmRemoved(zakuId))
+        assertNull(s.card(newId).suggestedLink)
+        s.ok(Undo)
+        assertEquals(TrackStatus.HIDDEN, s.card(zakuId).status)
+        assertEquals(zakuId, s.card(newId).suggestedLink)
+    }
+
+    @Test fun linkLostClearsOtherSuggestionsForTheSameCard() {
+        val s = session()
+        val (zakuId, n1) = s.lostWithSuggestion()
+        val n2 = s.place(.5f, .72f)
+        assertEquals(zakuId, s.card(n2).suggestedLink)
+        s.ok(LinkLost(n1, zakuId))
+        assertNull(s.card(n2).suggestedLink)
+        s.assertNoDanglingLinks()
+    }
+
+    @Test fun newGameLeavesNoDanglingSuggestion() {
+        val s = session()
+        val (zakuId, newId) = s.lostWithSuggestion()
+        s.ok(NewGame)
+        assertTrue(s.cards().none { it.trackId == zakuId })
+        assertNull(s.card(newId).suggestedLink)
+    }
+
+    @Test fun silentLossClearsSuggestionsPointingAtTheDeletedCard() {
+        val s = session()
+        val unknown = s.place(.2f, .8f)
+        s.putCard(TableCard(99, Side.A, .8f, .8f, suggestedLink = unknown))
+        s.passGrace()
+        assertTrue(s.cards().none { it.trackId == unknown })
+        assertNull(s.card(99).suggestedLink)
+    }
+
+    @Test fun setSetupLeavesNoDanglingSuggestion() {
+        val s = session()
+        val (zakuId, _) = s.lostWithSuggestion()
+        val known = s.place(.2f, .8f)
+        s.ok(Identify(known, "U-1"))
+        val unknown = s.place(.8f, .8f)
+        s.putCard(s.card(known).copy(suggestedLink = unknown))
+        s.setSetup(setup)
+        s.assertNoDanglingLinks()
+        assertNull(s.card(known).suggestedLink)
+        assertNull(s.card(zakuId).suggestedLink)
     }
 }

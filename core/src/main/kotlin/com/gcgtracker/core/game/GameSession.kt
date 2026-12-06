@@ -10,12 +10,16 @@ import com.gcgtracker.core.track.TableSetup
 import com.gcgtracker.core.track.TrackEvent
 import com.gcgtracker.core.track.Tracker
 import com.gcgtracker.core.track.TrackerConfig
+import com.gcgtracker.core.track.tableDist
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 private const val MINUS = "−"
 private const val UNKNOWN = "Unknown card"
+
+/** Long side (table-height units) assumed for a card the tracker never measured. */
+private const val DEFAULT_LONG_SIDE = 0.08f
 
 private class UndoEntry(
     val label: String,
@@ -44,6 +48,10 @@ class GameSession(
     private val undo = ArrayDeque<UndoEntry>()
     private val trackerCfg = TrackerConfig()
     private var tracker: Tracker? = null
+    private var setup: TableSetup? = null
+
+    /** Last measured long side per track id, for relink reach once a card is no longer tracked. */
+    private val longSides = HashMap<Int, Float>()
 
     private val _view = MutableStateFlow(build())
     val view: StateFlow<GameView> = _view.asStateFlow()
@@ -62,13 +70,16 @@ class GameSession(
         val maxUsed = (cards.keys.asSequence() + undo.asSequence().flatMap { it.before.keys }).maxOrNull() ?: 0
         val firstId = maxOf(maxUsed + 1, tracker?.nextId ?: 1)
         tracker = Tracker(setup, trackerCfg, firstId)
+        this.setup = setup
         for ((id, c) in cards.entries.toList()) {
             when {
                 c.card == null || c.ignored -> cards.remove(id)
                 c.status != TrackStatus.RESTORING ->
                     cards[id] = c.copy(status = TrackStatus.HIDDEN, suggestedLink = null)
+                else -> cards[id] = c.copy(suggestedLink = null)
             }
         }
+        longSides.keys.retainAll(cards.keys)
         bump()
     }
 
@@ -92,6 +103,7 @@ class GameSession(
     // ---- internals (all under lock) ----
 
     private fun bump() {
+        dropDanglingLinks()
         version++
         _view.value = build()
     }
@@ -132,15 +144,47 @@ class GameSession(
         bump()
     }
 
+    /** Invariant: a suggestedLink always names a card that still exists. */
+    private fun dropDanglingLinks() {
+        for (e in cards.entries) {
+            val link = e.value.suggestedLink ?: continue
+            if (link !in cards) e.setValue(e.value.copy(suggestedLink = null))
+        }
+    }
+
+    /** Ids of cards whose suggestedLink points at [id] (so undo can restore their suggestion). */
+    private fun suggesting(id: Int) = cards.values.filter { it.suggestedLink == id }.map { it.trackId }
+
+    private fun dist(a: TableCard, b: Pt) = tableDist(Pt(a.x, a.y), b, setup?.tableAspect ?: 1f)
+
+    /**
+     * For a card that just went LOST or HIDDEN: the nearest VISIBLE, unidentified, non-ignored card
+     * without a suggestion within relink reach of it. Covers a card lifted and put back slightly
+     * off, whose new track appeared while the old one was still in its grace period.
+     */
+    private fun suggestionHolderFor(gone: TableCard): TableCard? {
+        val reach = trackerCfg.relinkFactor * (longSides[gone.trackId] ?: DEFAULT_LONG_SIDE)
+        val at = Pt(gone.x, gone.y)
+        return cards.values
+            .filter {
+                it.trackId != gone.trackId && it.status == TrackStatus.VISIBLE && it.card == null &&
+                    !it.ignored && it.suggestedLink == null
+            }
+            .map { it to dist(it, at) }
+            .filter { it.second < reach }
+            .minByOrNull { it.second }?.first
+    }
+
     /** Applies one tracker event to [cards]; returns whether anything changed. */
     private fun onTrackEvent(e: TrackEvent): Boolean = when (e) {
         is TrackEvent.Appeared -> {
             val reach = trackerCfg.relinkFactor * e.longSide
             fun nearest(statuses: Set<TrackStatus>) = cards.values
                 .filter { it.status in statuses && !it.ignored }
-                .map { it to Pt(it.x, it.y).dist(e.center) }
+                .map { it to dist(it, e.center) }
                 .filter { it.second < reach }
                 .minByOrNull { it.second }?.first
+            longSides[e.id] = e.longSide
             val fresh = TableCard(e.id, e.side, e.center.x, e.center.y, detectedRested = e.rested)
             val restoring = nearest(setOf(TrackStatus.RESTORING))
             cards[e.id] = if (restoring != null) {
@@ -158,7 +202,12 @@ class GameSession(
             when {
                 c == null -> false
                 c.card == null || c.ignored -> { cards.remove(e.id); true }
-                else -> updateCard(e.id) { it.copy(status = TrackStatus.LOST) }
+                else -> {
+                    val lost = c.copy(status = TrackStatus.LOST)
+                    cards[e.id] = lost
+                    suggestionHolderFor(lost)?.let { cards[it.trackId] = it.copy(suggestedLink = e.id) }
+                    true
+                }
             }
         }
     }
@@ -252,13 +301,18 @@ class GameSession(
             }
             is Command.ConfirmRemoved -> {
                 val c = get(cmd.trackId)
-                commit(who, "removed ${name(c)}", listOf(c.trackId)) { cards.remove(c.trackId) }
+                commit(who, "removed ${name(c)}", listOf(c.trackId) + suggesting(c.trackId)) {
+                    cards.remove(c.trackId)
+                }
             }
             is Command.KeepHidden -> {
                 val c = get(cmd.trackId)
                 if (c.status != TrackStatus.LOST) fail("track ${c.trackId} is not lost")
-                commit(who, "kept ${name(c)}", listOf(c.trackId)) {
-                    cards[c.trackId] = c.copy(status = TrackStatus.HIDDEN)
+                val hidden = c.copy(status = TrackStatus.HIDDEN)
+                val holder = suggestionHolderFor(hidden)
+                commit(who, "kept ${name(c)}", listOfNotNull(c.trackId, holder?.trackId)) {
+                    cards[c.trackId] = hidden
+                    if (holder != null) cards[holder.trackId] = holder.copy(suggestedLink = c.trackId)
                 }
             }
             is Command.LinkLost -> {
@@ -268,7 +322,8 @@ class GameSession(
                 if (lost.status !in setOf(TrackStatus.LOST, TrackStatus.HIDDEN, TrackStatus.RESTORING)) {
                     fail("track ${lost.trackId} is not lost")
                 }
-                commit(who, "re-linked ${name(lost)}", listOf(new.trackId, lost.trackId)) {
+                val ids = (listOf(new.trackId, lost.trackId) + suggesting(lost.trackId)).distinct()
+                commit(who, "re-linked ${name(lost)}", ids) {
                     cards[new.trackId] = new.withStatsFrom(lost).copy(suggestedLink = null)
                     cards.remove(lost.trackId)
                 }
@@ -301,6 +356,7 @@ class GameSession(
                     if (c.status != TrackStatus.VISIBLE) cards.remove(id)
                     else cards[id] = TableCard(c.trackId, c.side, c.x, c.y, c.status, c.detectedRested)
                 }
+                longSides.keys.retainAll(cards.keys)
                 undo.clear()
                 log.clear()
                 turn = Side.A

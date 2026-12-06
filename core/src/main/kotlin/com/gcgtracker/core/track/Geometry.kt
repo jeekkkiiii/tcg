@@ -4,9 +4,13 @@ import kotlinx.serialization.Serializable
 import kotlin.math.hypot
 
 @Serializable
-data class Pt(val x: Float, val y: Float) {
-    fun dist(o: Pt): Float = hypot(x - o.x, y - o.y)
-}
+data class Pt(val x: Float, val y: Float)
+
+/**
+ * Physical distance between two normalized table points, in table-height units: x is normalized
+ * to the table's width, so dx is scaled by [aspect] (width / height); dy is used as is.
+ */
+fun tableDist(a: Pt, b: Pt, aspect: Float): Float = hypot((a.x - b.x) * aspect, a.y - b.y)
 
 /** A rectangle in normalized table coordinates (0..1; y = 1 is the tablet's edge). */
 @Serializable
@@ -26,10 +30,17 @@ data class TableSetup(
     val zoneA: ZoneRect,
     val zoneB: ZoneRect,
     val tableAspect: Float,
-)
+) {
+    /** See [tableDist]. */
+    fun dist(a: Pt, b: Pt): Float = tableDist(a, b, tableAspect)
+}
 
 /**
- * One card-shaped rectangle found in a frame, in normalized table coordinates.
+ * One card-shaped rectangle found in a frame.
+ *
+ * [center] is in normalized table coordinates (x 0..1 across the width, y 0..1 down the height,
+ * y = 1 at the tablet's edge). [longSide] and [shortSide] are lengths in **table-height units**
+ * (1.0 = the table's height), the same units [tableDist] measures distances in.
  * [longAxisDeg]: 0 = long side vertical (pointing toward the players), 90 = horizontal.
  */
 data class Detection(val center: Pt, val longSide: Float, val shortSide: Float, val longAxisDeg: Float)

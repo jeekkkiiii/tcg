@@ -27,6 +27,7 @@ internal fun isRestedAngle(deg: Float): Boolean {
  * Turns per-frame [Detection]s into stable card identities.
  *
  * - Detections outside both zones are dropped.
+ * - All distances are in table-height units (see [tableDist]), like [Detection.longSide].
  * - Detections are matched to live tracks greedily by ascending distance over all pairs.
  *   A pair qualifies when the distance is below `matchFactor × track.longSide`. Distance is
  *   measured from the track's last *observed* center, not its smoothed one: the smoothed center
@@ -36,7 +37,7 @@ internal fun isRestedAngle(deg: Float): Boolean {
  *   track missing from any frame is discarded. Confirmed tracks survive `graceMs` unseen, then
  *   emit [TrackEvent.Lost] once and are dropped.
  * - Center and long side are smoothed with an EMA (α 0.5). [TrackEvent.Moved] is emitted when
- *   the smoothed center is more than 0.01 from the last reported center.
+ *   the smoothed center is more than 0.01 (table-height units) from the last reported center.
  * - Rested flips only after `restFrames` consecutive frames that disagree with the current state.
  *
  * Not thread-safe; [GameSession] calls it under its lock.
@@ -71,7 +72,7 @@ class Tracker(
 
         val pairs = buildList {
             for (t in tracks) for ((j, d) in inZone.withIndex()) {
-                val dist = t.observed.dist(d.center)
+                val dist = setup.dist(t.observed, d.center)
                 if (dist < cfg.matchFactor * t.longSide) add(Triple(dist, t, j))
             }
         }.sortedBy { it.first }
@@ -129,7 +130,7 @@ class Tracker(
             maybeConfirm(t, events)
             return
         }
-        if (t.center.dist(t.reported) > MOVE_EPS) {
+        if (setup.dist(t.center, t.reported) > MOVE_EPS) {
             t.reported = t.center
             events += TrackEvent.Moved(t.id, t.center)
         }
@@ -151,7 +152,7 @@ class Tracker(
         return when {
             inA && !inB -> Side.A
             inB && !inA -> Side.B
-            p.dist(setup.zoneA.center) <= p.dist(setup.zoneB.center) -> Side.A
+            setup.dist(p, setup.zoneA.center) <= setup.dist(p, setup.zoneB.center) -> Side.A
             else -> Side.B
         }
     }

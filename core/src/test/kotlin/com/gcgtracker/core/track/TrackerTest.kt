@@ -10,7 +10,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** Zone B is the far half (y small), zone A the near half (y → 1 is the tablet's edge). */
+/**
+ * Zone B is the far half (y small), zone A the near half (y → 1 is the tablet's edge).
+ * Aspect 1.6: a horizontal step of dx is 1.6 × dx in table-height units.
+ */
 val testSetup = TableSetup(
     corners = listOf(Pt(0f, 0f), Pt(1000f, 0f), Pt(1000f, 700f), Pt(0f, 700f)),
     zoneA = ZoneRect(0f, .55f, 1f, 1f),
@@ -103,10 +106,10 @@ class TrackerTest {
         val id = f.confirm(det(.5f, .8f)).single().id
         repeat(25) { f.step() }
         assertEquals(emptyList(), f.step(det(.5f, .8f)))
-        val ev = f.step(det(.53f, .8f))
+        val ev = f.step(det(.525f, .8f)) // .04 table-height units < .6 × .08
         val m = ev.single() as Moved
         assertEquals(id, m.id)
-        assertEquals(.515f, m.center.x, 1e-4f)
+        assertEquals(.5125f, m.center.x, 1e-4f)
     }
 
     @Test fun adjacentCardsKeepIdentity() {
@@ -161,6 +164,26 @@ class TrackerTest {
         val (low, high) = f.confirm(det(.2f, .58f), det(.8f, .42f)).sortedBy { it.center.y }
         assertEquals(Side.B, low.side)  // y .42: zone B center .3, zone A center .7
         assertEquals(Side.A, high.side) // y .58
+    }
+
+    @Test fun horizontalDistanceIsScaledByAspect() {
+        val f = Frames()
+        val first = f.confirm(det(.5f, .8f)).single().id
+        // The first card is briefly covered; a second card lands .04 to its right. Unscaled that is
+        // .04 < .048 and would be taken for the first card; at aspect 1.6 it is .064, a new card.
+        val ev = (1..3).flatMap { f.step(det(.54f, .8f)) }
+        val second = ev.filterIsInstance<Appeared>().single()
+        assertTrue(second.id != first)
+        assertTrue(ev.none { it is Moved }, "the first card must not be dragged: $ev")
+        repeat(40) { assertTrue(f.step(det(.5f, .8f), det(.54f, .8f)).none { it is Lost || it is Appeared }) }
+    }
+
+    @Test fun verticalDistanceIsNotScaled() {
+        val f = Frames()
+        val id = f.confirm(det(.5f, .8f)).single().id
+        val ev = f.step(det(.5f, .84f)) // .04 < .048: the same card, moved
+        assertEquals(listOf(id), ev.filterIsInstance<Moved>().map { it.id })
+        assertTrue(ev.none { it is Appeared })
     }
 
     @Test fun idsStartAtFirstIdAndIncrease() {
