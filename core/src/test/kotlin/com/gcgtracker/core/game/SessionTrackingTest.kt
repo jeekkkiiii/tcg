@@ -294,6 +294,25 @@ class SessionTrackingTest {
         s.assertNoDanglingLinks()
     }
 
+    @Test fun undoDoesNotResurrectUnidentifiedGhost() {
+        val s = session()
+        val (zakuId, newId) = s.lostWithSuggestion()
+        s.ok(ConfirmRemoved(zakuId)) // N's suggestion is in the before-images
+        s.passGrace()                // N, unidentified, is lost silently
+        assertTrue(s.cards().none { it.trackId == newId })
+        s.ok(Undo)
+        assertEquals(TrackStatus.HIDDEN, s.card(zakuId).status)
+        assertTrue(s.cards().none { it.trackId == newId }, "no unidentified HIDDEN ghost")
+    }
+
+    @Test fun unidentifiedLostOrHiddenCardsAreNotSuggested() {
+        val s = session()
+        s.putCard(TableCard(50, Side.A, .5f, .8f, status = TrackStatus.HIDDEN))
+        s.putCard(TableCard(51, Side.A, .5f, .75f, status = TrackStatus.LOST))
+        val n = s.place(.51f, .8f)
+        assertNull(s.card(n).suggestedLink)
+    }
+
     @Test fun newGameLeavesNoDanglingSuggestion() {
         val s = session()
         val (zakuId, newId) = s.lostWithSuggestion()

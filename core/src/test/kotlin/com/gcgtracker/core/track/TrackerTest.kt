@@ -126,6 +126,69 @@ class TrackerTest {
         assertTrue(abs(last.getValue(b.id) - .67f) < .015f, "b ended at ${last[b.id]}")
     }
 
+    @Test fun adjacentCardsKeepIdentityAtTableHeightSpacing() {
+        // .045 in x at aspect 1.6 = .072 table-height units ≈ 1.26 short sides (.057).
+        val f = Frames()
+        val (a, b) = f.confirm(det(.40f, .8f), det(.445f, .8f)).sortedBy { it.center.x }
+        val last = mutableMapOf(a.id to a.center.x, b.id to b.center.x)
+        fun record(ev: List<TrackEvent>) {
+            assertTrue(ev.none { it is Appeared || it is Lost }, "$ev")
+            ev.filterIsInstance<Moved>().forEach { last[it.id] = it.center.x }
+        }
+        for (i in 1..10) record(f.step(det(.40f + .02f * i, .8f), det(.445f + .02f * i, .8f)))
+        repeat(5) { record(f.step(det(.60f, .8f), det(.645f, .8f))) }
+        assertTrue(abs(last.getValue(a.id) - .60f) < .015f, "a ended at ${last[a.id]}")
+        assertTrue(abs(last.getValue(b.id) - .645f) < .015f, "b ended at ${last[b.id]}")
+    }
+
+    @Test fun spuriousDetectionDoesNotStealFastMovingCard() {
+        val f = Frames()
+        val id = f.confirm(det(.3f, .8f)).single().id
+        val ev = mutableListOf<TrackEvent>()
+        var x = .3f
+        for (i in 1..12) {
+            x += .02f
+            // Frame 5: a one-frame blob of card size sits just where the card is heading.
+            ev += if (i == 5) f.step(det(x, .8f), det(x + .03f, .8f)) else f.step(det(x, .8f))
+        }
+        repeat(40) { ev += f.step(det(x, .8f)) }
+        assertTrue(ev.none { it is Appeared || it is Lost }, "$ev")
+        assertTrue(ev.filterIsInstance<Moved>().all { it.id == id }, "$ev")
+    }
+
+    @Test fun differentSizedBlobNearCoveredCardIsNotMatched() {
+        val f = Frames()
+        val id = f.confirm(det(.5f, .8f)).single().id
+        repeat(5) { assertEquals(emptyList(), f.step()) }
+        val hand = Detection(Pt(.52f, .8f), .2f, .15f, 0f) // .032 away: close enough to match by distance alone
+        repeat(2) { assertEquals(emptyList(), f.step(hand), "the hand must not drag the covered card") }
+        repeat(5) { assertEquals(emptyList(), f.step()) }
+        assertEquals(emptyList(), (1..5).flatMap { f.step(det(.5f, .8f)) })
+        val moved = f.step(det(.525f, .8f))
+        assertEquals(listOf(id), moved.map { (it as Moved).id })
+    }
+
+    @Test fun restedDeadBandIgnoresDiagonalNoise() {
+        val upright = Frames()
+        val id = upright.confirm(det(.5f, .8f)).single().id
+        val noise = listOf(40f, 50f, 45f, 42f, 48f, 44f, 46f, 41f, 49f, 45f)
+        repeat(3) { noise.forEach { d -> assertEquals(emptyList(), upright.step(det(.5f, .8f, d)), "deg $d") } }
+        // Still needs restFrames frames clearly sideways.
+        assertEquals(emptyList(), upright.step(det(.5f, .8f, 56f)))
+        assertEquals(emptyList(), upright.step(det(.5f, .8f, 56f)))
+        assertEquals(listOf<TrackEvent>(RestedChanged(id, true)), upright.step(det(.5f, .8f, 56f)))
+
+        val rested = Frames()
+        val rid = rested.confirm(det(.5f, .8f, 90f)).single().also { assertTrue(it.rested) }.id
+        repeat(3) { noise.forEach { d -> assertEquals(emptyList(), rested.step(det(.5f, .8f, d + 90f)), "deg ${d + 90}") } }
+        // A dead-band frame breaks a run of upright frames.
+        rested.step(det(.5f, .8f, 20f)); rested.step(det(.5f, .8f, 20f))
+        assertEquals(emptyList(), rested.step(det(.5f, .8f, 40f)))
+        assertEquals(emptyList(), rested.step(det(.5f, .8f, 20f)))
+        assertEquals(emptyList(), rested.step(det(.5f, .8f, 160f)))
+        assertEquals(listOf<TrackEvent>(RestedChanged(rid, false)), rested.step(det(.5f, .8f, 20f)))
+    }
+
     @Test fun restedNeedsStableFrames() {
         val f = Frames()
         val id = f.confirm(det(.5f, .8f)).single().id
@@ -150,7 +213,7 @@ class TrackerTest {
     @Test fun pilotTuckedUnderKeepsTrack() {
         val f = Frames()
         f.confirm(det(.5f, .8f))
-        val bigger = Detection(Pt(.5f, .8f), .088f, .064f, 0f)
+        val bigger = Detection(Pt(.5f, .808f), .088f, .064f, 0f) // larger and nudged toward the player
         repeat(10) {
             val ev = f.step(bigger)
             assertTrue(ev.none { it is Lost || it is Appeared }, "$ev")

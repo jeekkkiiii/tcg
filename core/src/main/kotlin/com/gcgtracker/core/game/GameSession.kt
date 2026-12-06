@@ -180,7 +180,7 @@ class GameSession(
         is TrackEvent.Appeared -> {
             val reach = trackerCfg.relinkFactor * e.longSide
             fun nearest(statuses: Set<TrackStatus>) = cards.values
-                .filter { it.status in statuses && !it.ignored }
+                .filter { it.status in statuses && !it.ignored && (it.card != null || it.status == TrackStatus.RESTORING) }
                 .map { it to dist(it, e.center) }
                 .filter { it.second < reach }
                 .minByOrNull { it.second }?.first
@@ -342,6 +342,9 @@ class GameSession(
                 for ((id, b) in e.before) {
                     val cur = cards[id]
                     if (b == null) cards.remove(id)
+                    // A gone unidentified card has nothing worth restoring: bringing it back would
+                    // leave an untracked "?" ghost.
+                    else if (cur == null && b.card == null) continue
                     else cards[id] = if (cur != null) {
                         b.copy(x = cur.x, y = cur.y, status = cur.status, detectedRested = cur.detectedRested)
                     } else b.copy(status = TrackStatus.HIDDEN)

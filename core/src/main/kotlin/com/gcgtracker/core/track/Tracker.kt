@@ -17,11 +17,24 @@ sealed interface TrackEvent {
     data class Lost(val id: Int) : TrackEvent
 }
 
-/** Rested = the long axis lies within 45°..135° (any angle is folded into 0..180 first). */
-internal fun isRestedAngle(deg: Float): Boolean {
-    val d = ((deg % 180f) + 180f) % 180f
-    return d in 45f..135f
+private fun fold(deg: Float) = ((deg % 180f) + 180f) % 180f
+
+/**
+ * What one frame's long-axis angle says about restedness, with a dead band around the diagonals:
+ * true (sideways) for 55°..125°, false (upright) below 35° or above 145°, null in between.
+ * Angles are folded into 0..180 first.
+ */
+internal fun restVote(deg: Float): Boolean? {
+    val d = fold(deg)
+    return when {
+        d in 55f..125f -> true
+        d < 35f || d > 145f -> false
+        else -> null
+    }
 }
+
+/** Initial state for a new track: the vote, or the nearer side of 45°/135° inside the dead band. */
+private fun initialRested(deg: Float) = restVote(deg) ?: (fold(deg) in 45f..135f)
 
 /**
  * Turns per-frame [Detection]s into stable card identities.
@@ -32,13 +45,17 @@ internal fun isRestedAngle(deg: Float): Boolean {
  *   A pair qualifies when the distance is below `matchFactor × track.longSide`. Distance is
  *   measured from the track's last *observed* center, not its smoothed one: the smoothed center
  *   lags a moving card, and with neighbours ~1.2 short sides apart that lag lets one card's
- *   detection end up closer to its neighbour's track.
+ *   detection end up closer to its neighbour's track. Matching runs in two passes: confirmed
+ *   tracks first, then tentative tracks on the detections left over, so a one-frame blob can
+ *   never take a real card's detection away from it. A pair is also rejected when
+ *   `detection.longSide / track.longSide` is outside 0.75..1.35 (a hand is not a card).
  * - New tracks are tentative until matched in `confirmFrames` consecutive frames; a tentative
  *   track missing from any frame is discarded. Confirmed tracks survive `graceMs` unseen, then
  *   emit [TrackEvent.Lost] once and are dropped.
  * - Center and long side are smoothed with an EMA (α 0.5). [TrackEvent.Moved] is emitted when
  *   the smoothed center is more than 0.01 (table-height units) from the last reported center.
- * - Rested flips only after `restFrames` consecutive frames that disagree with the current state.
+ * - Rested flips only after `restFrames` consecutive frames that clearly disagree with the current
+ *   state (see [restVote]); a dead-band frame breaks the run.
  *
  * Not thread-safe; [GameSession] calls it under its lock.
  */
@@ -56,7 +73,7 @@ class Tracker(
         var center = d.center
         var longSide = d.longSide
         var reported = d.center
-        var rested = isRestedAngle(d.longAxisDeg)
+        var rested = initialRested(d.longAxisDeg)
         var restStreak = 0
     }
 
@@ -70,18 +87,26 @@ class Tracker(
         val events = mutableListOf<TrackEvent>()
         val inZone = dets.filter { setup.zoneA.contains(it.center) || setup.zoneB.contains(it.center) }
 
-        val pairs = buildList {
-            for (t in tracks) for ((j, d) in inZone.withIndex()) {
-                val dist = setup.dist(t.observed, d.center)
-                if (dist < cfg.matchFactor * t.longSide) add(Triple(dist, t, j))
-            }
-        }.sortedBy { it.first }
         val matched = HashMap<Track, Detection>()
         val usedDets = HashSet<Int>()
-        for ((_, t, j) in pairs) {
-            if (t in matched || j in usedDets) continue
-            matched[t] = inZone[j]
-            usedDets += j
+        for (confirmedPass in listOf(true, false)) {
+            val pairs = buildList {
+                for (t in tracks) {
+                    if (t.confirmed != confirmedPass) continue
+                    for ((j, d) in inZone.withIndex()) {
+                        if (j in usedDets) continue
+                        val ratio = d.longSide / t.longSide
+                        if (ratio < MIN_SIZE_RATIO || ratio > MAX_SIZE_RATIO) continue
+                        val dist = setup.dist(t.observed, d.center)
+                        if (dist < cfg.matchFactor * t.longSide) add(Triple(dist, t, j))
+                    }
+                }
+            }.sortedBy { it.first }
+            for ((_, t, j) in pairs) {
+                if (t in matched || j in usedDets) continue
+                matched[t] = inZone[j]
+                usedDets += j
+            }
         }
 
         val iter = tracks.iterator()
@@ -113,11 +138,11 @@ class Tracker(
         t.center = Pt(ema(t.center.x, d.center.x), ema(t.center.y, d.center.y))
         t.longSide = ema(t.longSide, d.longSide)
 
-        val raw = isRestedAngle(d.longAxisDeg)
+        val vote = restVote(d.longAxisDeg)
         var restedFlipped = false
-        if (raw != t.rested) {
+        if (vote != null && vote != t.rested) {
             if (++t.restStreak >= cfg.restFrames) {
-                t.rested = raw
+                t.rested = vote
                 t.restStreak = 0
                 restedFlipped = true
             }
@@ -162,5 +187,7 @@ class Tracker(
     private companion object {
         const val ALPHA = 0.5f
         const val MOVE_EPS = 0.01f
+        const val MIN_SIZE_RATIO = 0.75f
+        const val MAX_SIZE_RATIO = 1.35f
     }
 }
