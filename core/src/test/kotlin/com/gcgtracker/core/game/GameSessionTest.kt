@@ -219,6 +219,47 @@ class GameSessionTest {
         assertTrue(s.view.value.log[0].seq > s.view.value.log[1].seq)
     }
 
+    @Test fun identifyAsBaseDropsPilotAndUndoRestores() {
+        val s = withCards()
+        s.ok(SetPilot(1, "P-1")); s.ok(SetRested(1, true))
+        s.ok(Identify(1, "B-1"))
+        assertNull(s.card(1).pilot); assertNull(s.card(1).restedOverride)
+        s.ok(Undo)
+        assertEquals(amuro, s.card(1).pilot); assertEquals(zaku, s.card(1).card)
+        assertEquals(true, s.card(1).restedOverride)
+        s.ok(IdentifyCustom(1, "Fort", 0, 5, isBase = true))
+        assertNull(s.card(1).pilot)
+    }
+
+    @Test fun customRejectsBadStats() {
+        val s = withCards()
+        val v = s.view.value
+        assertTrue(s.apply(IdentifyCustom(1, "X", -1, 3, false), "T").isFailure)
+        assertTrue(s.apply(IdentifyCustom(1, "X", 1, 0, false), "T").isFailure)
+        assertEquals(v, s.view.value)
+    }
+
+    @Test fun undoEndTurnRestoresBuffsAndTurn() {
+        val s = withCards()
+        s.ok(AddBuff(1, 1, 0, false)); s.ok(AddBuff(2, 0, 2, false))
+        s.ok(EndTurn); s.ok(EndTurn)
+        assertEquals(2, s.view.value.turnNumber)
+        s.ok(Undo)
+        assertEquals(Side.B, s.view.value.turn); assertEquals(1, s.view.value.turnNumber)
+        s.ok(Undo)
+        assertEquals(Side.A, s.view.value.turn); assertEquals(1, s.view.value.turnNumber)
+        assertEquals(Buff(1, 0), s.card(1).turnBuff); assertEquals(Buff(0, 2), s.card(2).turnBuff)
+    }
+
+    @Test fun undoIdentifyChangeRestoresCard() {
+        val s = withCards()
+        s.ok(Damage(1, 2)); s.ok(AddBuff(1, 0, 1, true))
+        s.ok(Identify(1, "U-2"))
+        s.ok(Undo)
+        val c = s.card(1)
+        assertEquals(zaku, c.card); assertEquals(2, c.damage); assertEquals(Buff(0, 1), c.permBuff)
+    }
+
     @Test fun commandJsonRoundTrip() {
         val j = GameJson.json
         assertEquals(Damage(1, 2), j.decodeFromString<Command>("""{"type":"damage","trackId":1,"delta":2}"""))

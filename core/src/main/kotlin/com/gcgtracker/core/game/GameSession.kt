@@ -99,7 +99,9 @@ class GameSession(
 
     private fun fmt(n: Int) = if (n < 0) "$MINUS${-n}" else "+$n"
 
-    private fun applyIdentity(c: TableCard, def: CardDef) = c.copy(card = def, suggestedLink = null)
+    private fun applyIdentity(c: TableCard, def: CardDef) =
+        if (def.kind.isBase) c.copy(card = def, suggestedLink = null, pilot = null, restedOverride = null)
+        else c.copy(card = def, suggestedLink = null)
 
     private fun run(cmd: Command, who: String) {
         when (cmd) {
@@ -113,6 +115,7 @@ class GameSession(
             is Command.IdentifyCustom -> {
                 val c = get(cmd.trackId)
                 if (cmd.name.isBlank()) fail("blank name")
+                if (cmd.ap < 0 || cmd.hp < 1) fail("invalid stats")
                 val def = CardDef(
                     id = "custom-${c.trackId}-${++customSeq}",
                     name = cmd.name.trim(),
