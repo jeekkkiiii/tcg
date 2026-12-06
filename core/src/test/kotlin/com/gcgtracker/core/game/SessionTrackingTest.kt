@@ -200,7 +200,7 @@ class SessionTrackingTest {
         s.ok(Identify(known, "U-1"))
         s.setSetup(setup)
         assertTrue(s.cards().none { it.trackId == unknown })
-        assertEquals(TrackStatus.HIDDEN, s.card(known).status)
+        assertEquals(TrackStatus.RESTORING, s.card(known).status)
         assertEquals(zaku, s.card(known).card)
         // The same physical card is now a new track that suggests the hidden one.
         val again = s.place(.6f, .8f)

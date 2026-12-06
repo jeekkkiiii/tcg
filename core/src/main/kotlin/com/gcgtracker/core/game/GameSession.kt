@@ -4,6 +4,7 @@ import com.gcgtracker.core.cards.CardDb
 import com.gcgtracker.core.cards.CardDef
 import com.gcgtracker.core.cards.CardKind
 import com.gcgtracker.core.cards.CardKinds
+import com.gcgtracker.core.persist.SavedGame
 import com.gcgtracker.core.track.Detection
 import com.gcgtracker.core.track.Pt
 import com.gcgtracker.core.track.TableSetup
@@ -20,6 +21,9 @@ private const val UNKNOWN = "Unknown card"
 
 /** Long side (table-height units) assumed for a card the tracker never measured. */
 private const val DEFAULT_LONG_SIDE = 0.08f
+
+/** How long a RESTORING card waits to be re-linked before it becomes LOST. */
+private const val RESTORE_WINDOW_MS = 10_000L
 
 private class UndoEntry(
     val label: String,
@@ -53,6 +57,9 @@ class GameSession(
     /** Last measured long side per track id, for relink reach once a card is no longer tracked. */
     private val longSides = HashMap<Int, Float>()
 
+    /** Deadline (clock ms) after which a RESTORING card becomes LOST. */
+    private val restoreDeadlines = HashMap<Int, Long>()
+
     private val _view = MutableStateFlow(build())
     val view: StateFlow<GameView> = _view.asStateFlow()
 
@@ -63,23 +70,26 @@ class GameSession(
 
     /**
      * Starts tracking with a new table setup. Earlier tracks mean nothing in the new geometry:
-     * unidentified and ignored cards are dropped; identified cards become HIDDEN (RESTORING ones
-     * stay RESTORING) so their stats survive and can be re-linked. Not logged, not undoable.
+     * unidentified and ignored cards are dropped; identified cards become RESTORING (10 s relink
+     * window from now) so their stats survive and re-attach by position. Not logged, not undoable.
      */
     fun setSetup(setup: TableSetup) = synchronized(lock) {
         val maxUsed = (cards.keys.asSequence() + undo.asSequence().flatMap { it.before.keys }).maxOrNull() ?: 0
         val firstId = maxOf(maxUsed + 1, tracker?.nextId ?: 1)
         tracker = Tracker(setup, trackerCfg, firstId)
         this.setup = setup
+        val deadline = clock() + RESTORE_WINDOW_MS
         for ((id, c) in cards.entries.toList()) {
             when {
                 c.card == null || c.ignored -> cards.remove(id)
-                c.status != TrackStatus.RESTORING ->
-                    cards[id] = c.copy(status = TrackStatus.HIDDEN, suggestedLink = null)
-                else -> cards[id] = c.copy(suggestedLink = null)
+                else -> {
+                    cards[id] = c.copy(status = TrackStatus.RESTORING, suggestedLink = null)
+                    restoreDeadlines[id] = deadline
+                }
             }
         }
         longSides.keys.retainAll(cards.keys)
+        restoreDeadlines.keys.retainAll(cards.keys)
         bump()
     }
 
@@ -88,7 +98,60 @@ class GameSession(
         val t = tracker ?: return@synchronized
         var changed = false
         for (e in t.update(dets, nowMs)) changed = onTrackEvent(e) || changed
+        changed = expireRestoring(nowMs) || changed
         if (changed) bump()
+    }
+
+    /** Snapshot of the game for persistence: identified, non-ignored cards only. */
+    fun save(): SavedGame = synchronized(lock) {
+        SavedGame(
+            sideNames = sideNames.toMap(),
+            turn = turn,
+            turnNumber = turnNumber,
+            cards = cards.values.filter { it.card != null && !it.ignored }.sortedBy { it.trackId },
+            log = log.toList(),
+        )
+    }
+
+    /**
+     * Replaces the session state with [s]. Every card becomes RESTORING and re-attaches to a
+     * detection near its saved position; after 10 s from [nowMs] it becomes LOST. Undo is cleared.
+     */
+    fun restore(s: SavedGame, nowMs: Long) = synchronized(lock) {
+        cards.clear()
+        restoreDeadlines.clear()
+        longSides.clear()
+        undo.clear()
+        log.clear()
+        sideNames[Side.A] = s.sideNames[Side.A] ?: "Player A"
+        sideNames[Side.B] = s.sideNames[Side.B] ?: "Player B"
+        turn = s.turn
+        turnNumber = s.turnNumber
+        s.log.forEach { log.addLast(it) }
+        logSeq = log.maxOfOrNull { it.seq } ?: 0L
+        for (c in s.cards) {
+            if (c.card == null || c.ignored) continue
+            cards[c.trackId] = c.copy(status = TrackStatus.RESTORING, suggestedLink = null)
+            restoreDeadlines[c.trackId] = nowMs + RESTORE_WINDOW_MS
+        }
+        setup?.let { st ->
+            val firstId = maxOf((cards.keys.maxOrNull() ?: 0) + 1, tracker?.nextId ?: 1)
+            tracker = Tracker(st, trackerCfg, firstId)
+        }
+        bump()
+    }
+
+    /** RESTORING cards past their window become LOST (with the usual suggestion); returns whether any did. */
+    private fun expireRestoring(nowMs: Long): Boolean {
+        restoreDeadlines.keys.retainAll { cards[it]?.status == TrackStatus.RESTORING }
+        val due = restoreDeadlines.filterValues { nowMs > it }.keys.sorted()
+        for (id in due) {
+            restoreDeadlines.remove(id)
+            val lost = cards.getValue(id).copy(status = TrackStatus.LOST)
+            cards[id] = lost
+            suggestionHolderFor(lost)?.let { cards[it.trackId] = it.copy(suggestedLink = id) }
+        }
+        return due.isNotEmpty()
     }
 
     fun apply(cmd: Command, who: String): Result<Unit> = synchronized(lock) {
@@ -189,6 +252,7 @@ class GameSession(
             val restoring = nearest(setOf(TrackStatus.RESTORING))
             cards[e.id] = if (restoring != null) {
                 cards.remove(restoring.trackId)
+                restoreDeadlines.remove(restoring.trackId)
                 fresh.withStatsFrom(restoring)
             } else {
                 fresh.copy(suggestedLink = nearest(setOf(TrackStatus.LOST, TrackStatus.HIDDEN))?.trackId)
