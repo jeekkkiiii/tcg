@@ -1,0 +1,11 @@
+name: Install Android SDK packages
+description: Accept licenses and install the platform and build tools using the preinstalled SDK
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+        yes | "$SDKMANAGER" --licenses > /dev/null || true
+        "$SDKMANAGER" "platforms;android-37.2" "build-tools;37.0.0"
+        echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"

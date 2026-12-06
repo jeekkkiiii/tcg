@@ -23,7 +23,7 @@ To update later, download and open the new file the same way. It installs over t
 
 1. Set the tablet on its stand at one side of the table, tilted about 45 degrees down, in landscape (wide) orientation. The app stays in landscape.
 2. Drag the four corner handles onto the four corners of your play area.
-3. Next, draw a box around each player's battle area and base. Player A is the side nearest the tablet; Player B is across the table.
+3. Next, draw a box around each player's battle area and base: drag a box to move it, drag its corners to resize it, then tap **Next**. Player A is the side nearest the tablet; Player B is across the table.
 4. Give each side a name, then tap Save.
 
 You only need to do this again if the tablet or stand moves. If the camera view changes, the app shows "Camera view changed — redo setup". If the tablet rotates (some Android 16 devices do this), the app asks you to redo setup too.
@@ -55,11 +55,11 @@ Any phone can edit any card, so both players can fix mistakes.
 
 ## Troubleshooting
 
-**Cards aren't detected.** Use a plain mat, brighten the room, cut glare, and redo setup from the settings if the stand has moved.
+**Cards aren't detected.** Use a plain mat, brighten the room, cut glare, and redo setup (tap **Setup** in the top bar) if the stand has moved.
 
 **Phones can't connect.** Check that the phone and tablet are on the same Wi-Fi. Guest networks often stop devices from seeing each other. If you can't get around that, turn on a phone's hotspot and connect the tablet and the other phone to it.
 
-**"Camera view changed — redo setup".** The tablet or stand has moved or rotated. Tap the banner and go through setup again.
+**"Camera view changed — redo setup".** The tablet or stand has moved or rotated. Tap **Setup** on the banner or in the top bar and go through setup again.
 
 ## Updating the card list
 
