@@ -1,0 +1,119 @@
+package com.gcgtracker.server
+
+import com.gcgtracker.core.cards.CardDb
+import com.gcgtracker.core.cards.CardKind
+import com.gcgtracker.core.cards.CardKinds
+import com.gcgtracker.core.game.GameSession
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.Application
+import io.ktor.server.application.install
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.http.content.staticResources
+import io.ktor.server.response.respond
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
+import io.ktor.server.routing.routing
+import io.ktor.server.websocket.WebSockets
+import io.ktor.server.websocket.webSocket
+import io.ktor.websocket.Frame
+import io.ktor.websocket.readText
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.serialization.builtins.ListSerializer
+import com.gcgtracker.core.cards.CardDef
+
+private const val MAX_NAME = 24
+private const val MAX_PORT = 8090
+
+fun Application.tableModule(session: GameSession, cardDb: CardDb) {
+    install(WebSockets)
+    routing {
+        get("/api/cards") {
+            val q = call.request.queryParameters["q"].orEmpty()
+            val kindsParam = call.request.queryParameters["kinds"]
+            val kinds: Set<CardKind> = if (kindsParam.isNullOrBlank()) {
+                CardKinds.TABLE
+            } else {
+                val parsed = kindsParam.split(',').map { it.trim() }.filter { it.isNotEmpty() }.map { n ->
+                    CardKind.entries.firstOrNull { it.name == n }
+                        ?: return@get call.respond(HttpStatusCode.BadRequest, "unknown kind: $n")
+                }
+                parsed.toSet()
+            }
+            val result = if (q.isBlank()) emptyList() else cardDb.search(q, kinds, 20)
+            call.respondText(
+                ProtocolJson.encodeToString(ListSerializer(CardDef.serializer()), result),
+                ContentType.Application.Json,
+            )
+        }
+        get("/api/state") {
+            call.respondText(
+                ProtocolJson.encodeToString(com.gcgtracker.core.game.GameView.serializer(), session.view.value),
+                ContentType.Application.Json,
+            )
+        }
+        webSocket("/ws") {
+            var author = "Phone"
+            fun enc(m: ServerMessage) = Frame.Text(ProtocolJson.encodeToString(ServerMessage.serializer(), m))
+            val pusher = launch {
+                session.view.collect { outgoing.send(enc(ServerMessage.State(it))) }
+            }
+            try {
+                for (frame in incoming) {
+                    if (frame !is Frame.Text) continue
+                    val msg = try {
+                        ProtocolJson.decodeFromString(ClientMessage.serializer(), frame.readText())
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        outgoing.send(enc(ServerMessage.Error("bad message")))
+                        continue
+                    }
+                    when (msg) {
+                        is ClientMessage.Hello -> author = msg.name.trim().take(MAX_NAME).trim().ifBlank { "Phone" }
+                        is ClientMessage.Cmd -> session.apply(msg.command, author).onFailure {
+                            outgoing.send(enc(ServerMessage.Error(it.message ?: "failed")))
+                        }
+                    }
+                }
+            } finally {
+                pusher.cancel()
+            }
+        }
+        staticResources("/", "web")
+    }
+}
+
+class TableServer(
+    private val session: GameSession,
+    private val cardDb: CardDb,
+    private val preferredPort: Int = 8080,
+) {
+    private var engine: EmbeddedServer<*, *>? = null
+
+    /** Binds 0.0.0.0 on the first free port in preferredPort..8090; returns it. */
+    @Synchronized
+    fun start(): Int {
+        check(engine == null) { "already started" }
+        val last = maxOf(preferredPort, MAX_PORT)
+        for (port in preferredPort..last) {
+            val e = embeddedServer(CIO, port = port, host = "0.0.0.0") { tableModule(session, cardDb) }
+            try {
+                e.start(wait = false)
+                engine = e
+                return port
+            } catch (ex: Exception) {
+                runCatching { e.stop(0, 0) }.let { }
+            }
+        }
+        throw IllegalStateException("no free port in $preferredPort..$last")
+    }
+
+    @Synchronized
+    fun stop() {
+        engine?.stop(500, 1000)
+        engine = null
+    }
+}

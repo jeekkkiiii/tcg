@@ -1,3 +1,37 @@
 package com.gcgtracker.server
 
-fun main() {}
+import com.gcgtracker.core.cards.CardDb
+import com.gcgtracker.core.cards.CardKind
+import com.gcgtracker.core.cards.CardKinds
+import com.gcgtracker.core.game.Command
+import com.gcgtracker.core.game.GameSession
+import com.gcgtracker.core.game.Side
+import com.gcgtracker.core.game.TableCard
+import com.gcgtracker.core.game.TrackStatus
+
+fun main() {
+    val db = CardDb.loadBundled()
+    fun find(q: String, kinds: Set<CardKind> = CardKinds.TABLE) =
+        db.search(q, kinds, 20).firstOrNull() ?: error("card not found: $q")
+    val gundam = find("gundam", setOf(CardKind.UNIT))
+    val amuro = find("amuro ray", CardKinds.PILOTS)
+    val exBase = find("ex base", setOf(CardKind.EX_BASE))
+    val zaku = find("zaku ii", setOf(CardKind.UNIT))
+    val char = find("char's zaku ii", setOf(CardKind.UNIT))
+
+    val session = GameSession(db)
+    session.putCard(TableCard(1, Side.A, 0.25f, 0.8f, card = gundam))
+    session.putCard(TableCard(2, Side.A, 0.50f, 0.8f, card = exBase))
+    session.putCard(TableCard(3, Side.A, 0.75f, 0.8f))
+    session.putCard(TableCard(4, Side.B, 0.20f, 0.2f, card = zaku, detectedRested = true))
+    session.putCard(TableCard(5, Side.B, 0.40f, 0.2f, card = char))
+    session.putCard(TableCard(6, Side.B, 0.60f, 0.2f, card = exBase))
+    session.putCard(TableCard(7, Side.B, 0.80f, 0.2f, status = TrackStatus.LOST, card = zaku))
+    session.apply(Command.Damage(1, 1), "Demo")
+    session.apply(Command.SetPilot(1, amuro.id), "Demo")
+    session.apply(Command.AddBuff(5, 1, 0, permanent = false), "Demo")
+
+    val port = TableServer(session, db, System.getenv("PORT")?.toIntOrNull() ?: 8080).start()
+    println("GCG Table Tracker running at http://localhost:$port/")
+    Thread.currentThread().join()
+}
