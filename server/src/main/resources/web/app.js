@@ -143,13 +143,16 @@ function cardRow(cv) {
   b.append(el('div', c.card ? 'name' : 'name unknown', c.card ? c.card.name : 'Unknown card ?'));
   const nums = el('div', 'nums');
   if (cv.stats) {
-    const ap = el('div', 'num', `AP ${cv.stats.ap}`);
-    ap.dataset.trend = trend(cv.stats.apTrend);
+    if (!isBase(cv)) {
+      const ap = el('div', 'num', `AP ${cv.stats.ap}`);
+      ap.dataset.trend = trend(cv.stats.apTrend);
+      nums.append(ap);
+    }
     const hp = el('div', 'num', `HP ${cv.stats.hp}`);
     const max = el('small', '', `/${cv.stats.maxHp}`);
     hp.append(max);
     hp.dataset.trend = trend(cv.stats.hpTrend);
-    nums.append(ap, hp);
+    nums.append(hp);
   }
   const meta = el('div', 'meta');
   if (c.damage > 0) meta.append(el('span', 'badge dmg', `−${c.damage} dmg`));
@@ -203,6 +206,7 @@ function openPanel(id) {
   if (selected !== id) {
     selected = id;
     for (const i of ['card-search', 'pilot-search']) $(i).value = '';
+    for (const r of resetSearch) r();
     $('card-results').replaceChildren();
     $('pilot-results').replaceChildren();
     $('custom-form').hidden = true;
@@ -243,7 +247,7 @@ function renderPanel() {
   if (identified) {
     stats.append(stepper('Damage', c.damage, 'dmg-minus', 'dmg-plus', (d) => cmd({ type: 'damage', trackId: id, delta: d })));
     const buff = (ap, hp) => cmd({ type: 'buff', trackId: id, ap, hp, permanent });
-    stats.append(stepper(`AP buff (${signed(c.turnBuff.ap)} turn, ${signed(c.permBuff.ap)} perm)`, null, 'buff-ap-minus', 'buff-ap-plus', (d) => buff(d, 0)));
+    if (!isBase(cv)) stats.append(stepper(`AP buff (${signed(c.turnBuff.ap)} turn, ${signed(c.permBuff.ap)} perm)`, null, 'buff-ap-minus', 'buff-ap-plus', (d) => buff(d, 0)));
     stats.append(stepper(`HP buff (${signed(c.turnBuff.hp)} turn, ${signed(c.permBuff.hp)} perm)`, null, 'buff-hp-minus', 'buff-hp-plus', (d) => buff(0, d)));
     const perm = button('Permanent buff', 'buff-permanent', () => { permanent = !permanent; renderPanel(); }, 'btn toggle');
     perm.setAttribute('aria-pressed', String(permanent));
@@ -286,11 +290,13 @@ function stepper(label, value, minusId, plusId, onDelta) {
 }
 
 // ---------- search ----------
+const resetSearch = [];
 function setupSearch(inputId, resultsId, kinds, onPick, prefix) {
   const input = $(inputId);
   const host = $(resultsId);
   let timer = 0;
   let seq = 0;
+  resetSearch.push(() => { seq++; clearTimeout(timer); });
   input.addEventListener('input', () => {
     clearTimeout(timer);
     const q = input.value.trim();
@@ -347,5 +353,12 @@ $('end-turn').addEventListener('click', () => cmd({ type: 'endTurn' }));
 $('undo').addEventListener('click', () => cmd({ type: 'undo' }));
 
 // ---------- boot ----------
+fetch('/api/state').then((r) => r.json()).then((st) => {
+  for (const k of ['A', 'B']) {
+    const b = document.querySelector(`.seat[data-seat="${k}"]`);
+    if (b && st.sideNames && st.sideNames[k]) { b.textContent = st.sideNames[k]; DEFAULT_NAMES[k] = st.sideNames[k]; }
+  }
+  if (!$('name-input').dataset.touched) $('name-input').value = DEFAULT_NAMES.A;
+}).catch(() => {});
 seat = loadSeat();
 if (seat) { $('app').hidden = false; connect(); } else showPicker();

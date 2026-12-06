@@ -11,7 +11,10 @@ const URL_ = `http://localhost:${PORT}/`;
 const VIEWPORT = { width: 390, height: 844 };
 
 let server = null;
+process.on('exit', () => { try { server?.kill('SIGKILL'); } catch { /* gone */ } });
 async function startServer() {
+  const busy = await fetch(URL_ + 'api/state').then(() => true, () => false);
+  if (busy) throw new Error(`port ${PORT} already in use`);
   server = spawn(path.join(ROOT, 'server/build/install/server/bin/server'), [], {
     env: { ...process.env, PORT: String(PORT) }, stdio: 'ignore', cwd: ROOT,
   });
@@ -37,10 +40,12 @@ async function waitFor(fn, msg, ms = 8000) {
 }
 
 let browser;
+const pageErrors = [];
 async function phone(seat) {
   const ctx = await browser.newContext({ viewport: VIEWPORT });
   const page = await ctx.newPage();
-  page.on('pageerror', (e) => { throw e; });
+  pageErrors.length = 0;
+  page.on('pageerror', (e) => pageErrors.push(e.message));
   await page.goto(URL_);
   await page.getByTestId('seat-' + seat).click();
   await page.getByTestId('turn').waitFor();
@@ -71,6 +76,14 @@ test('picks seat and shows own side at bottom', async () => {
   const oppBox = await a.getByTestId('side-opp').boundingBox();
   assert(ownBox.y > oppBox.y, 'own below opponent');
   assert(/Turn 1 · /.test(await text(a, 'turn')), 'turn indicator: ' + await text(a, 'turn'));
+  // bases show HP only, no AP / pilot / rested / AP-buff controls
+  const base = await text(a, 'card-2');
+  assert(/HP \d+\/\d+/.test(base) && !/AP/.test(base), 'EX Base row has HP only: ' + base);
+  await a.getByTestId('card-2').click();
+  await a.getByTestId('edit-panel').waitFor();
+  assert(await a.getByTestId('dmg-plus').count() === 1 && await a.getByTestId('buff-hp-plus').count() === 1, 'base has damage and HP buff');
+  for (const id of ['buff-ap-plus', 'buff-ap-minus', 'rested-auto']) assert(await a.getByTestId(id).count() === 0, id + ' absent for base');
+  assert(!(await a.getByTestId('pilot-search').isVisible()), 'pilot-search hidden for base');
   // seat is remembered across reloads
   await a.reload();
   await a.getByTestId('turn').waitFor();
@@ -141,6 +154,7 @@ for (const { name, fn } of tests) {
   try {
     await startServer();
     await fn();
+    assert(!pageErrors.length, 'page errors: ' + pageErrors.join('; '));
     console.log('PASS ' + name);
   } catch (e) {
     failed++;
