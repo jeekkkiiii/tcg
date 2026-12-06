@@ -1,0 +1,154 @@
+import { createRequire } from 'node:module';
+import { spawn, execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PORT = 8099;
+const URL_ = `http://localhost:${PORT}/`;
+const VIEWPORT = { width: 390, height: 844 };
+
+let server = null;
+async function startServer() {
+  server = spawn(path.join(ROOT, 'server/build/install/server/bin/server'), [], {
+    env: { ...process.env, PORT: String(PORT) }, stdio: 'ignore', cwd: ROOT,
+  });
+  for (let i = 0; i < 100; i++) {
+    try { if ((await fetch(URL_ + 'api/state')).ok) return; } catch { /* not up yet */ }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error('server did not start');
+}
+async function stopServer() {
+  if (!server) return;
+  const s = server; server = null;
+  const exited = new Promise((r) => s.once('exit', r));
+  s.kill('SIGKILL');
+  await exited;
+}
+
+function assert(cond, msg) { if (!cond) throw new Error('assertion failed: ' + msg); }
+async function waitFor(fn, msg, ms = 8000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) { if (await fn()) return; await new Promise((r) => setTimeout(r, 100)); }
+  throw new Error('timeout waiting for ' + msg);
+}
+
+let browser;
+async function phone(seat) {
+  const ctx = await browser.newContext({ viewport: VIEWPORT });
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => { throw e; });
+  await page.goto(URL_);
+  await page.getByTestId('seat-' + seat).click();
+  await page.getByTestId('turn').waitFor();
+  return page;
+}
+const text = async (page, id) => (await page.getByTestId(id).innerText()).replace(/\s+/g, ' ');
+const hpOf = async (page, id) => {
+  const m = (await text(page, id)).match(/HP (\d+)\/(\d+)/);
+  assert(m, `HP text on ${id}`);
+  return Number(m[1]);
+};
+const apOf = async (page, id) => {
+  const m = (await text(page, id)).match(/AP (\d+)/);
+  assert(m, `AP text on ${id}`);
+  return Number(m[1]);
+};
+
+const tests = [];
+const test = (name, fn) => tests.push({ name, fn });
+
+test('picks seat and shows own side at bottom', async () => {
+  const a = await phone('A');
+  const own = await text(a, 'side-own');
+  const opp = await text(a, 'side-opp');
+  assert(/Gundam/.test(own), 'own has Gundam: ' + own);
+  assert(/Zaku/.test(opp), 'opp has Zaku: ' + opp);
+  const ownBox = await a.getByTestId('side-own').boundingBox();
+  const oppBox = await a.getByTestId('side-opp').boundingBox();
+  assert(ownBox.y > oppBox.y, 'own below opponent');
+  assert(/Turn 1 · /.test(await text(a, 'turn')), 'turn indicator: ' + await text(a, 'turn'));
+  // seat is remembered across reloads
+  await a.reload();
+  await a.getByTestId('turn').waitFor();
+});
+
+test('damage from one phone shows on the other', async () => {
+  const a = await phone('A');
+  const b = await phone('B');
+  const before = await hpOf(b, 'card-1');
+  await a.getByTestId('card-1').click();
+  await a.getByTestId('dmg-plus').click();
+  await waitFor(async () => (await hpOf(b, 'card-1')) === before - 1, 'B sees HP drop');
+  await waitFor(async () => (await text(b, 'log')).includes('Player A: Gundam −1 HP'), 'log entry: ' + await text(b, 'log'));
+});
+
+test('identify unknown card via search', async () => {
+  const a = await phone('A');
+  assert(/Unknown card/.test(await text(a, 'card-3')), 'card-3 unknown');
+  await a.getByTestId('card-3').click();
+  await a.getByTestId('search').fill('zaku');
+  const result = a.locator('[data-testid^="result-"]').first();
+  await result.waitFor();
+  await result.click();
+  await waitFor(async () => !/Unknown card/.test(await text(a, 'card-3')), 'card identified');
+  const t = await text(a, 'card-3');
+  assert(/Zaku/.test(t) && /AP \d+/.test(t) && /HP \d+\/\d+/.test(t), 'card shows name and stats: ' + t);
+});
+
+test('end turn clears this-turn buff', async () => {
+  const a = await phone('A');
+  const base = await apOf(a, 'card-5');
+  assert(await a.getByTestId('card-5').locator('[data-trend="up"]').count() > 0, 'AP shown as buffed (green)');
+  const turnBefore = await text(a, 'turn');
+  await a.getByTestId('end-turn').click();
+  await waitFor(async () => (await apOf(a, 'card-5')) === base - 1, 'buff cleared');
+  assert(await a.getByTestId('card-5').locator('[data-trend="up"]').count() === 0, 'no green after end turn');
+  assert((await text(a, 'turn')) !== turnBefore, 'turn indicator flipped');
+});
+
+test('lost prompt removed', async () => {
+  const a = await phone('A');
+  assert(/removed\?/.test(await text(a, 'prompt-7')), 'prompt text');
+  await a.getByTestId('prompt-7').getByTestId('removed').click();
+  await waitFor(async () => (await a.getByTestId('prompt-7').count()) === 0 && (await a.getByTestId('card-7').count()) === 0, 'prompt and card gone');
+  await a.getByTestId('undo').click();
+  await a.getByTestId('card-7').waitFor();
+  assert(await a.getByTestId('card-7').evaluate((e) => e.classList.contains('dim')), 'card-7 greyed');
+});
+
+test('reconnects after server restart', async () => {
+  const a = await phone('A');
+  await a.getByTestId('card-1').waitFor();
+  await stopServer();
+  await a.getByTestId('reconnecting').waitFor({ state: 'visible', timeout: 8000 });
+  await startServer();
+  await a.getByTestId('reconnecting').waitFor({ state: 'hidden', timeout: 15000 });
+  await a.getByTestId('card-1').waitFor({ timeout: 5000 });
+});
+
+if (!process.env.SKIP_BUILD) {
+  execFileSync('./gradlew', [':server:installDist', '-q'], { cwd: ROOT, stdio: 'inherit' });
+}
+browser = await chromium.launch();
+let failed = 0;
+const only = process.argv[2];
+for (const { name, fn } of tests) {
+  if (only && !name.includes(only)) continue;
+  try {
+    await startServer();
+    await fn();
+    console.log('PASS ' + name);
+  } catch (e) {
+    failed++;
+    console.log('FAIL ' + name + '\n  ' + (e.message || e).split('\n')[0]);
+  } finally {
+    await stopServer();
+  }
+}
+await browser.close();
+console.log(failed ? `${failed} failed` : 'all passed');
+process.exit(failed ? 1 : 0);

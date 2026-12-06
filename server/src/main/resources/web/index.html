@@ -1,3 +1,78 @@
 <!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>GCG Table Tracker</title></head>
-<body>Phone page coming soon</body></html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>GCG Table Tracker</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="seat-picker" class="seat-picker" hidden>
+  <h1>Take a seat</h1>
+  <label class="field">Your name
+    <input data-testid="name-input" id="name-input" maxlength="24" autocomplete="off" value="Player A">
+  </label>
+  <div class="seat-buttons">
+    <button data-testid="seat-A" data-seat="A" class="seat">Seat A</button>
+    <button data-testid="seat-B" data-seat="B" class="seat">Seat B</button>
+    <button data-testid="seat-spectator" data-seat="spectator" class="seat quiet">Spectator</button>
+  </div>
+</div>
+
+<div id="app" hidden>
+  <header class="top">
+    <div class="turn-row">
+      <div data-testid="turn" id="turn" class="turn"></div>
+      <button id="change-seat" class="link-btn" data-testid="change-seat">Change seat</button>
+    </div>
+    <div class="actions">
+      <button data-testid="undo" id="undo" class="btn">Undo</button>
+      <button data-testid="end-turn" id="end-turn" class="btn primary">End turn</button>
+    </div>
+    <div data-testid="reconnecting" id="reconnecting" class="reconnecting" hidden>Reconnecting&hellip;</div>
+  </header>
+  <div id="prompts" class="prompts"></div>
+  <main>
+    <section class="side opp"><h2 id="opp-name"></h2><div data-testid="side-opp" id="side-opp" class="cards"></div></section>
+    <section class="side own"><h2 id="own-name"></h2><div data-testid="side-own" id="side-own" class="cards"></div></section>
+  </main>
+  <section class="log-wrap"><h2>Log</h2><ol data-testid="log" id="log" class="log"></ol></section>
+</div>
+
+<aside data-testid="edit-panel" id="edit-panel" class="sheet" hidden>
+  <div class="sheet-head">
+    <div id="ep-title" class="sheet-title"></div>
+    <button id="ep-close" class="btn quiet" aria-label="Close">Done</button>
+  </div>
+  <div id="ep-link"></div>
+  <div id="ep-stats"></div>
+  <div id="ep-pilot" class="group">
+    <h3>Pilot</h3>
+    <div id="ep-pilot-cur" class="pilot-cur"></div>
+    <input data-testid="pilot-search" id="pilot-search" type="search" placeholder="Search pilot&hellip;" autocomplete="off" enterkeyhint="search">
+    <div id="pilot-results" class="results"></div>
+  </div>
+  <div class="group">
+    <h3 id="ep-search-title">Identify card</h3>
+    <input data-testid="search" id="card-search" type="search" placeholder="Search card name&hellip;" autocomplete="off" enterkeyhint="search">
+    <div id="card-results" class="results"></div>
+  </div>
+  <div class="group row">
+    <button data-testid="custom" id="custom-toggle" class="btn">Custom card</button>
+    <button data-testid="ignore" id="ignore" class="btn danger">Ignore</button>
+  </div>
+  <form id="custom-form" class="group custom-form" hidden>
+    <input id="cf-name" placeholder="Card name" maxlength="40" required>
+    <div class="row">
+      <label class="field small">AP <input id="cf-ap" type="number" inputmode="numeric" min="0" value="0"></label>
+      <label class="field small">HP <input id="cf-hp" type="number" inputmode="numeric" min="0" value="1"></label>
+      <label class="check"><input id="cf-base" type="checkbox"> Base</label>
+    </div>
+    <button class="btn primary" type="submit" data-testid="custom-save">Add custom card</button>
+  </form>
+</aside>
+<div id="toast" class="toast" role="status" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
