@@ -95,7 +95,10 @@ test('damage from one phone shows on the other', async () => {
   await a.getByTestId('card-1').click();
   await a.getByTestId('dmg-plus').click();
   await waitFor(async () => (await hpOf(b, 'card-1')) === before - 1, 'B sees HP drop');
-  await waitFor(async () => (await text(b, 'log')).includes('Player A: Gundam −1 HP'), 'log entry: ' + await text(b, 'log'));
+  // Newest first; the entry's text already names who made the edit, so it must appear once.
+  const newest = async () => (await b.getByTestId('log').locator('li').first().innerText()).trim();
+  await waitFor(async () => (await newest()) === 'Player A: Gundam −1 HP', 'log entry');
+  assert((await newest()) === 'Player A: Gundam −1 HP', 'exact log line: ' + await newest());
 });
 
 test('identify unknown card via search', async () => {

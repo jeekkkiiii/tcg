@@ -187,7 +187,8 @@ function renderPrompts(cards) {
 function renderLog() {
   const host = $('log');
   host.replaceChildren();
-  for (const e of view.log.slice(0, 40)) host.append(el('li', '', `${e.who}: ${e.text}`));
+  // e.text already starts with who made the edit ("Player A: …").
+  for (const e of view.log.slice(0, 40)) host.append(el('li', '', e.text));
   if (!view.log.length) host.append(el('li', '', 'No edits yet'));
 }
 

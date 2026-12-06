@@ -343,4 +343,59 @@ class SessionTrackingTest {
         assertNull(s.card(known).suggestedLink)
         assertNull(s.card(zakuId).suggestedLink)
     }
+
+    @Test fun undoOfRemoveOnVisibleCardShowsItAgainWhileStillDetected() {
+        val s = session()
+        val id = s.place(.5f, .8f)
+        s.ok(Identify(id, "U-1"))
+        s.ok(ConfirmRemoved(id))
+        s.frame(det(.5f, .8f)) // the card never left the table
+        s.ok(Undo)
+        assertEquals(TrackStatus.HIDDEN, s.card(id).status, "undo alone restores it hidden")
+        s.frame(det(.5f, .8f))
+        val c = s.card(id)
+        assertEquals(TrackStatus.VISIBLE, c.status)
+        assertEquals(zaku, c.card)
+    }
+
+    @Test fun hiddenOrLostCardOnALiveTrackBecomesVisibleAtItsTrackedPlace() {
+        val s = session()
+        val id = s.place(.5f, .8f)
+        s.ok(Identify(id, "U-1"))
+        s.ok(ConfirmRemoved(id))
+        s.slide(.5f, .6f, .8f, 90f) // moves and rests while it has no session card
+        s.ok(Undo)
+        assertEquals(TrackStatus.HIDDEN, s.card(id).status)
+        s.frame(det(.6f, .8f, 90f))
+        val c = s.card(id)
+        assertEquals(TrackStatus.VISIBLE, c.status)
+        assertEquals(.6f, c.x, .011f)
+        assertTrue(c.detectedRested)
+        // A LOST status on a live track (no Lost event yet) is corrected too, prompt and suggestion gone.
+        val other = s.place(.2f, .8f)
+        s.putCard(s.card(id).copy(status = TrackStatus.LOST))
+        s.putCard(s.card(other).copy(suggestedLink = id))
+        s.frame(det(.6f, .8f, 90f), det(.2f, .8f))
+        assertEquals(TrackStatus.VISIBLE, s.card(id).status)
+        assertNull(s.card(other).suggestedLink)
+    }
+
+    @Test fun restoringCardIsNotTouchedByTheLiveTrackRule() {
+        val s = session()
+        val id = s.place(.5f, .8f)
+        s.putCard(s.card(id).copy(status = TrackStatus.RESTORING, card = zaku))
+        s.frames(3, det(.5f, .8f))
+        assertEquals(TrackStatus.RESTORING, s.card(id).status)
+    }
+
+    @Test fun lostTrackStaysHiddenAfterKeep() {
+        val s = session()
+        val id = s.place(.5f, .8f)
+        s.ok(Identify(id, "U-1"))
+        s.passGrace()
+        assertEquals(TrackStatus.LOST, s.card(id).status)
+        s.ok(KeepHidden(id))
+        s.frames(3)
+        assertEquals(TrackStatus.HIDDEN, s.card(id).status)
+    }
 }

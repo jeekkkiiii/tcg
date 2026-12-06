@@ -10,6 +10,9 @@ data class TrackerConfig(
     val relinkFactor: Float = 1.5f,
 )
 
+/** A confirmed track the tracker still follows: its last reported center and restedness. */
+data class LiveTrack(val center: Pt, val rested: Boolean)
+
 sealed interface TrackEvent {
     data class Appeared(val id: Int, val side: Side, val center: Pt, val rested: Boolean, val longSide: Float) : TrackEvent
     data class Moved(val id: Int, val center: Pt) : TrackEvent
@@ -82,6 +85,15 @@ class Tracker(
     /** The id the next confirmed track will get. */
     var nextId: Int = firstId
         private set
+
+    /**
+     * Confirmed tracks still followed (seen within the grace period as of the last [update]),
+     * by id. Tentative tracks are not included.
+     */
+    fun live(): Map<Int, LiveTrack> =
+        tracks.filter { it.confirmed }.associate { it.id to LiveTrack(it.reported, it.rested) }
+
+    fun liveIds(): Set<Int> = live().keys
 
     fun update(dets: List<Detection>, nowMs: Long): List<TrackEvent> {
         val events = mutableListOf<TrackEvent>()

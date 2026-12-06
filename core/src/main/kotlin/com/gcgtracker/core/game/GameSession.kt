@@ -25,6 +25,8 @@ private const val DEFAULT_LONG_SIDE = 0.08f
 /** How long a RESTORING card waits to be re-linked before it becomes LOST. */
 private const val RESTORE_WINDOW_MS = 10_000L
 
+private val REVIVABLE = setOf(TrackStatus.HIDDEN, TrackStatus.LOST)
+
 private class UndoEntry(
     val label: String,
     val before: Map<Int, TableCard?>,
@@ -98,6 +100,7 @@ class GameSession(
         val t = tracker ?: return@synchronized
         var changed = false
         for (e in t.update(dets, nowMs)) changed = onTrackEvent(e) || changed
+        changed = reviveLiveTracks(t) || changed
         changed = expireRestoring(nowMs) || changed
         if (changed) bump()
     }
@@ -139,6 +142,31 @@ class GameSession(
             tracker = Tracker(st, trackerCfg, firstId)
         }
         bump()
+    }
+
+    /**
+     * A HIDDEN or LOST card whose track the tracker still follows is on the table: make it VISIBLE
+     * at the track's place (its prompt goes away), and drop suggestions pointing at it. This
+     * happens e.g. when Undo brings back a card removed while it was still in view: the session
+     * restores it HIDDEN, but no Appeared event will ever come for a track that never left.
+     * RESTORING cards are left alone (they re-attach by position). Returns whether any changed.
+     */
+    private fun reviveLiveTracks(t: Tracker): Boolean {
+        val live = t.live()
+        val revived = cards.values.filter {
+            it.status in REVIVABLE && it.trackId in live
+        }
+        for (c in revived) {
+            val track = live.getValue(c.trackId)
+            cards[c.trackId] = c.copy(
+                status = TrackStatus.VISIBLE,
+                x = track.center.x,
+                y = track.center.y,
+                detectedRested = track.rested,
+            )
+            for (id in suggesting(c.trackId)) cards[id] = cards.getValue(id).copy(suggestedLink = null)
+        }
+        return revived.isNotEmpty()
     }
 
     /** RESTORING cards past their window become LOST (with the usual suggestion); returns whether any did. */

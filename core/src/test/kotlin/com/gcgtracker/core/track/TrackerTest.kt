@@ -256,4 +256,20 @@ class TrackerTest {
         assertEquals(42, first)
         assertEquals(43, second)
     }
+
+    @Test fun liveIdsAreConfirmedTracksWithinGrace() {
+        val f = Frames()
+        assertEquals(emptySet(), f.tracker.liveIds())
+        f.step(det(.5f, .8f))
+        assertEquals(emptySet(), f.tracker.liveIds(), "tentative tracks are not live")
+        val id = f.confirm(det(.5f, .8f), det(.2f, .2f)).first { it.center.x > .4f }.id
+        assertTrue(id in f.tracker.liveIds())
+        assertEquals(2, f.tracker.liveIds().size)
+        repeat(5) { f.step(det(.2f, .2f)) } // within grace: still live
+        assertTrue(id in f.tracker.liveIds())
+        assertEquals(.5f, f.tracker.live().getValue(id).center.x, 1e-3f)
+        repeat(30) { f.step(det(.2f, .2f)) } // past grace: dropped
+        assertEquals(1, f.tracker.liveIds().size)
+        assertTrue(id !in f.tracker.liveIds())
+    }
 }
