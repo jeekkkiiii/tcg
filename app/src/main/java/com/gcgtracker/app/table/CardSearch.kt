@@ -53,11 +53,10 @@ internal fun CardSearch(
     val keyboard = LocalSoftwareKeyboardController.current
 
     LaunchedEffect(query, kinds) {
+        // Results for the previous text must not stay tappable while the new search waits.
+        results = null
         val q = query.trim()
-        if (q.isEmpty()) {
-            results = null
-            return@LaunchedEffect
-        }
+        if (q.isEmpty()) return@LaunchedEffect
         delay(DEBOUNCE_MS)
         // withContext re-checks for cancellation on return, so an outdated search is dropped.
         results = withContext(Dispatchers.Default) { currentSearch(q, kinds) }

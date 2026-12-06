@@ -43,7 +43,7 @@ private val searchBundled: CardSearchFn = { q, kinds -> AppGraph.cardDb.search(q
 /**
  * Edits one card, mirroring the phone page's panel. Unidentified: the link suggestion first,
  * card search, Custom card and Ignore. Identified: name and stats, Damage −/+, Pilot, buffs with a
- * This turn / Permanent toggle, Rested Auto/Active/Rested, Change card and Remove. Bases have no
+ * This turn / Permanent toggle, Rested Auto/Active/Rested, Change card and Remove (ignores it). Bases have no
  * AP, pilot, AP buff or rested controls. [linkName] names the lost card the suggestion points at.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -174,7 +174,12 @@ private fun IdentifiedEdit(
         OutlinedButton(onClick = { custom = !custom }) { Text("Custom card") }
         Button(
             onClick = {
-                onCommand(Command.ConfirmRemoved(id))
+                // Ignore, not ConfirmRemoved (same as the phone's button): the card's track is still
+                // live, so deleting it would leave a tracked card with no session card, and Undo would
+                // bring it back HIDDEN where the tablet can't show or tap it. Ignore keeps the track
+                // and hides it, and Undo makes it visible again. The LOST prompt's Removed still sends
+                // ConfirmRemoved, because there the track is already gone.
+                onCommand(Command.Ignore(id))
                 onDismiss()
             },
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
