@@ -22,9 +22,10 @@ To update later, download and open the new file the same way. It installs over t
 ## First-time setup
 
 1. Set the tablet on its stand at one side of the table, tilted about 45 degrees down, in landscape (wide) orientation. The app stays in landscape.
-2. Drag the four corner handles onto the four corners of your play area.
-3. Next, draw a box around each player's battle area and base: drag a box to move it, drag its corners to resize it, then tap **Next**. Player A is the side nearest the tablet; Player B is across the table.
-4. Give each side a name, then tap Save.
+2. Choose **Where is the tablet?**: **Behind a player** if it stands behind one player's side looking across the table, or **End of the table** if it stands at the short end, between the two players, so one player is on its left and the other on its right.
+3. Drag the four corner handles onto the four corners of your play area.
+4. Next, draw a box around each player's battle area and base: drag a box to move it, drag its corners to resize it, then tap **Next**. Behind a player, Player A is the side nearest the tablet and Player B is across the table. At the end of the table, pick which player is on the left (the boxes reset to a left half and a right half when you change this or the tablet position).
+5. Give each side a name, then tap Save.
 
 You only need to do this again if the tablet or stand moves. If the camera view changes, the app shows "Camera view changed — redo setup". If the tablet rotates 90°, the app asks you to redo setup; if it's flipped upside down, redo setup yourself.
 

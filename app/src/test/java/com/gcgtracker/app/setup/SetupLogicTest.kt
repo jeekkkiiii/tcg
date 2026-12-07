@@ -3,6 +3,7 @@ package com.gcgtracker.app.setup
 import com.gcgtracker.core.game.Command
 import com.gcgtracker.core.game.Side
 import com.gcgtracker.core.track.Pt
+import com.gcgtracker.core.track.TableView
 import com.gcgtracker.core.track.ZoneRect
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -96,5 +97,26 @@ class SetupLogicTest {
             listOf<Command>(Command.RenameSide(Side.A, "Kai"), Command.RenameSide(Side.B, "Ana")),
             SetupLogic.renameCommands(current, "Kai", "Ana"),
         )
+    }
+
+    @Test
+    fun playerSideDefaultsAreLowerAndUpperHalves() {
+        val (a, b) = SetupLogic.defaultZones(TableView.PLAYER_SIDE, aOnLeft = true)
+        assertRect(SetupLogic.DEFAULT_ZONE_A, a)
+        assertRect(SetupLogic.DEFAULT_ZONE_B, b)
+    }
+
+    @Test
+    fun endViewDefaultsPutLeftPlayerInLeftHalf() {
+        val (a, b) = SetupLogic.defaultZones(TableView.TABLE_END, aOnLeft = true)
+        assertRect(ZoneRect(0.03f, 0.03f, 0.47f, 0.97f), a)
+        assertRect(ZoneRect(0.53f, 0.03f, 0.97f, 0.97f), b)
+    }
+
+    @Test
+    fun endViewDefaultsSwapWhenBIsOnTheLeft() {
+        val (a, b) = SetupLogic.defaultZones(TableView.TABLE_END, aOnLeft = false)
+        assertRect(ZoneRect(0.53f, 0.03f, 0.97f, 0.97f), a)
+        assertRect(ZoneRect(0.03f, 0.03f, 0.47f, 0.97f), b)
     }
 }

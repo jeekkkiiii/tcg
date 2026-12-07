@@ -3,6 +3,7 @@ package com.gcgtracker.app.setup
 import com.gcgtracker.core.game.Command
 import com.gcgtracker.core.game.Side
 import com.gcgtracker.core.track.Pt
+import com.gcgtracker.core.track.TableView
 import com.gcgtracker.core.track.ZoneRect
 import kotlin.math.hypot
 
@@ -22,6 +23,19 @@ object SetupLogic {
 
     /** Player B sits across the table: the upper half, inset 3%. */
     val DEFAULT_ZONE_B = ZoneRect(0.03f, 0.03f, 0.97f, 0.47f)
+
+    /** Left half and right half, each inset 3%, for the end-of-table view. */
+    private val END_LEFT = ZoneRect(0.03f, 0.03f, 0.47f, 0.97f)
+    private val END_RIGHT = ZoneRect(0.53f, 0.03f, 0.97f, 0.97f)
+
+    /**
+     * The default (zone A, zone B) for [view]. [aOnLeft] only matters in the end-of-table view,
+     * where the left player gets the left half.
+     */
+    fun defaultZones(view: TableView, aOnLeft: Boolean): Pair<ZoneRect, ZoneRect> = when (view) {
+        TableView.PLAYER_SIDE -> DEFAULT_ZONE_A to DEFAULT_ZONE_B
+        TableView.TABLE_END -> if (aOnLeft) END_LEFT to END_RIGHT else END_RIGHT to END_LEFT
+    }
 
     /** TL, TR, BR, BL inset [CORNER_INSET] of the analysis image. */
     fun defaultCorners(width: Int, height: Int): List<Pt> {

@@ -1,6 +1,7 @@
 package com.gcgtracker.core.game
 
 import com.gcgtracker.core.cards.CardDef
+import com.gcgtracker.core.track.TableView
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -54,4 +55,6 @@ data class GameView(
     val cards: List<CardView>,
     val log: List<LogEntry>,
     val canUndo: Boolean,
+    /** Where the tablet stands (from the current setup); phones order cards by it. */
+    val tableView: TableView = TableView.PLAYER_SIDE,
 )

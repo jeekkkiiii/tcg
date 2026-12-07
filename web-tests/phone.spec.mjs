@@ -12,11 +12,11 @@ const VIEWPORT = { width: 390, height: 844 };
 
 let server = null;
 process.on('exit', () => { try { server?.kill('SIGKILL'); } catch { /* gone */ } });
-async function startServer() {
+async function startServer(extraEnv = {}) {
   const busy = await fetch(URL_ + 'api/state').then(() => true, () => false);
   if (busy) throw new Error(`port ${PORT} already in use`);
   server = spawn(path.join(ROOT, 'server/build/install/server/bin/server'), [], {
-    env: { ...process.env, PORT: String(PORT) }, stdio: 'ignore', cwd: ROOT,
+    env: { ...process.env, PORT: String(PORT), ...extraEnv }, stdio: 'ignore', cwd: ROOT,
   });
   for (let i = 0; i < 100; i++) {
     try { if ((await fetch(URL_ + 'api/state')).ok) return; } catch { /* not up yet */ }
@@ -204,6 +204,24 @@ test('reconnects after server restart', async () => {
   await startServer();
   await a.getByTestId('reconnecting').waitFor({ state: 'hidden', timeout: 15000 });
   await a.getByTestId('card-1').waitFor({ timeout: 5000 });
+});
+
+test('end view orders each side from its owner\'s seat', async () => {
+  await stopServer();
+  await startServer({ GCG_VIEW: 'TABLE_END' });
+  // Side A is the left side (x 0.2): its owner sees y ascending. Side B is the right side: y descending.
+  const orderOf = async (page, id) => (await page.getByTestId(id).locator('[data-testid^="card-"]').evaluateAll(
+    (els) => els.map((e) => e.getAttribute('data-testid'))));
+  const expectA = ['card-1', 'card-2', 'card-3'];
+  const expectB = ['card-6', 'card-5', 'card-4'];
+  const a = await phone('A');
+  assert(JSON.stringify(await orderOf(a, 'side-own')) === JSON.stringify(expectA), 'seat A own: ' + await orderOf(a, 'side-own'));
+  assert(JSON.stringify(await orderOf(a, 'side-opp')) === JSON.stringify(expectB), 'seat A opp: ' + await orderOf(a, 'side-opp'));
+  const b = await phone('B');
+  assert(JSON.stringify(await orderOf(b, 'side-own')) === JSON.stringify(expectB), 'seat B own: ' + await orderOf(b, 'side-own'));
+  assert(JSON.stringify(await orderOf(b, 'side-opp')) === JSON.stringify(expectA), 'seat B opp: ' + await orderOf(b, 'side-opp'));
+  const s = await phone('spectator');
+  assert(JSON.stringify(await orderOf(s, 'side-own')) === JSON.stringify(expectA), 'spectator own: ' + await orderOf(s, 'side-own'));
 });
 
 if (!process.env.SKIP_BUILD) {

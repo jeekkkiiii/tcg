@@ -8,6 +8,7 @@ import com.gcgtracker.core.persist.SavedGameJson
 import com.gcgtracker.core.track.Detection
 import com.gcgtracker.core.track.Pt
 import com.gcgtracker.core.track.TableSetup
+import com.gcgtracker.core.track.TableView
 import com.gcgtracker.core.track.ZoneRect
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -135,5 +136,15 @@ class GameSessionRestoreTest {
         assertEquals(a.view.value.log, v.log)
         assertEquals(false, v.canUndo)
         assertEquals(TrackStatus.RESTORING, v.cards.single().card.status)
+    }
+
+    @Test
+    fun viewReportsTheTableViewOfTheCurrentSetup() {
+        val s = GameSession(db)
+        assertEquals(TableView.PLAYER_SIDE, s.view.value.tableView)
+        s.setSetup(setup.copy(view = TableView.TABLE_END))
+        assertEquals(TableView.TABLE_END, s.view.value.tableView)
+        s.setSetup(setup)
+        assertEquals(TableView.PLAYER_SIDE, s.view.value.tableView)
     }
 }

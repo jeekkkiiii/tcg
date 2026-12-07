@@ -140,8 +140,28 @@ function render() {
   renderPanel();
 }
 
+// Cards in the order the phone shows them. Behind a player the seat decides the reading
+// direction (x). At the end of the table each side is ordered along y as its owner sees it from
+// their own seat: the left player (the side with the smaller mean x) ascending, the right player
+// descending, whichever seat this phone has.
+function orderSide(cards, side) {
+  const list = cards.filter((cv) => cv.card.side === side);
+  if (view.tableView !== 'TABLE_END') {
+    return list.sort((a, b) => viewIsB() ? b.card.x - a.card.x : a.card.x - b.card.x);
+  }
+  const mean = (s) => {
+    const xs = cards.filter((cv) => cv.card.side === s).map((cv) => cv.card.x);
+    return xs.reduce((t, x) => t + x, 0) / xs.length;
+  };
+  const other = side === 'A' ? 'B' : 'A';
+  const hasOther = cards.some((cv) => cv.card.side === other);
+  // With no cards on the other side, fall back to which half of the table this side's cards are in.
+  const isLeft = hasOther ? mean(side) < mean(other) : mean(side) < 0.5;
+  return list.sort((a, b) => isLeft ? a.card.y - b.card.y : b.card.y - a.card.y);
+}
+
 function fillSide(host, cards, side) {
-  const list = cards.filter((cv) => cv.card.side === side).sort((a, b) => viewIsB() ? b.card.x - a.card.x : a.card.x - b.card.x);
+  const list = orderSide(cards, side);
   host.replaceChildren();
   if (!list.length) host.append(el('div', 'empty', 'No cards'));
   for (const cv of list) host.append(cardRow(cv));

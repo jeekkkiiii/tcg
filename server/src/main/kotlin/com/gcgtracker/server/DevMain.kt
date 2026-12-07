@@ -8,6 +8,10 @@ import com.gcgtracker.core.game.GameSession
 import com.gcgtracker.core.game.Side
 import com.gcgtracker.core.game.TableCard
 import com.gcgtracker.core.game.TrackStatus
+import com.gcgtracker.core.track.Pt
+import com.gcgtracker.core.track.TableSetup
+import com.gcgtracker.core.track.TableView
+import com.gcgtracker.core.track.ZoneRect
 
 fun main() {
     val db = CardDb.loadBundled()
@@ -20,6 +24,27 @@ fun main() {
     val char = find("char's zaku ii", setOf(CardKind.UNIT))
 
     val session = GameSession(db)
+    if (System.getenv("GCG_VIEW") == "TABLE_END") {
+        // Set up first: a new setup turns identified cards into RESTORING, so the cards come after.
+        session.setSetup(
+            TableSetup(
+                corners = listOf(Pt(0f, 0f), Pt(1000f, 0f), Pt(1000f, 700f), Pt(0f, 700f)),
+                zoneA = ZoneRect(0.03f, 0.03f, 0.47f, 0.97f),
+                zoneB = ZoneRect(0.53f, 0.03f, 0.97f, 0.97f),
+                tableAspect = 1.4f,
+                view = TableView.TABLE_END,
+            ),
+        )
+        // Side A on the left, Side B on the right, distinct y so the per-seat order is visible.
+        session.putCard(TableCard(1, Side.A, 0.2f, 0.3f, card = gundam))
+        session.putCard(TableCard(2, Side.A, 0.2f, 0.5f, card = exBase))
+        session.putCard(TableCard(3, Side.A, 0.2f, 0.7f, card = zaku))
+        session.putCard(TableCard(4, Side.B, 0.8f, 0.3f, card = zaku))
+        session.putCard(TableCard(5, Side.B, 0.8f, 0.5f, card = char))
+        session.putCard(TableCard(6, Side.B, 0.8f, 0.7f, card = exBase))
+        startServer(session, db)
+        return
+    }
     session.putCard(TableCard(1, Side.A, 0.25f, 0.8f, card = gundam))
     session.putCard(TableCard(2, Side.A, 0.50f, 0.8f, card = exBase))
     session.putCard(TableCard(3, Side.A, 0.75f, 0.8f))
@@ -37,6 +62,10 @@ fun main() {
     session.apply(Command.SetPilot(1, amuro.id), "Demo")
     session.apply(Command.AddBuff(5, 1, 0, permanent = false), "Demo")
 
+    startServer(session, db)
+}
+
+private fun startServer(session: GameSession, db: CardDb) {
     val port = TableServer(session, db, System.getenv("PORT")?.toIntOrNull() ?: 8080).start()
     println("GCG Table Tracker running at http://localhost:$port/")
     Thread.currentThread().join()

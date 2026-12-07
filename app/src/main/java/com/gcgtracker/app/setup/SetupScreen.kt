@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -70,6 +71,7 @@ import com.gcgtracker.app.camera.toPointTransform
 import com.gcgtracker.core.game.Side
 import com.gcgtracker.core.track.Pt
 import com.gcgtracker.core.track.TableSetup
+import com.gcgtracker.core.track.TableView
 import com.gcgtracker.core.track.ZoneRect
 import com.gcgtracker.vision.Homography
 import com.gcgtracker.vision.estimateTableAspect
@@ -112,6 +114,16 @@ fun SetupScreen(onDone: () -> Unit, onCancel: (() -> Unit)? = null) {
     val corners = rememberSaveable(stateSaver = CornerSaver) { mutableStateOf(existing?.corners) }
     val zoneA = rememberSaveable(stateSaver = ZoneSaver) { mutableStateOf(existing?.zoneA ?: SetupLogic.DEFAULT_ZONE_A) }
     val zoneB = rememberSaveable(stateSaver = ZoneSaver) { mutableStateOf(existing?.zoneB ?: SetupLogic.DEFAULT_ZONE_B) }
+    var tableView by rememberSaveable { mutableStateOf(existing?.view ?: TableView.PLAYER_SIDE) }
+    // Which player stands on the tablet's left in the end-of-table view.
+    var aOnLeft by rememberSaveable {
+        mutableStateOf(existing == null || existing.view != TableView.TABLE_END || existing.zoneA.left <= existing.zoneB.left)
+    }
+    fun resetZones() {
+        val (a, b) = SetupLogic.defaultZones(tableView, aOnLeft)
+        zoneA.value = a
+        zoneB.value = b
+    }
     var aspect by rememberSaveable { mutableFloatStateOf(existing?.tableAspect ?: 1.4f) }
     // The corners [aspect] belongs to: an adjusted aspect survives Back → Next with the same corners.
     val aspectCorners = rememberSaveable(stateSaver = CornerSaver) { mutableStateOf(existing?.corners) }
@@ -125,6 +137,13 @@ fun SetupScreen(onDone: () -> Unit, onCancel: (() -> Unit)? = null) {
         1 -> CornersStep(
             corners = corners,
             cornersSize = tappedSize,
+            tableView = tableView,
+            onTableView = { v ->
+                if (v != tableView) {
+                    tableView = v
+                    resetZones()
+                }
+            },
             onCancel = onCancel,
             onNext = { bmp, frameSize, c ->
                 tappedSize.value = frameSize
@@ -148,6 +167,14 @@ fun SetupScreen(onDone: () -> Unit, onCancel: (() -> Unit)? = null) {
                     onAspect = { aspect = it },
                     zoneA = zoneA,
                     zoneB = zoneB,
+                    tableView = tableView,
+                    aOnLeft = aOnLeft,
+                    onALeft = { left ->
+                        if (left != aOnLeft) {
+                            aOnLeft = left
+                            resetZones()
+                        }
+                    },
                     labelA = nameA.ifBlank { "Player A" },
                     labelB = nameB.ifBlank { "Player B" },
                     onBack = { step = 1 },
@@ -156,6 +183,7 @@ fun SetupScreen(onDone: () -> Unit, onCancel: (() -> Unit)? = null) {
             }
         }
         else -> NamesStep(
+            tableView = tableView,
             nameA = nameA,
             nameB = nameB,
             onNameA = { nameA = it.take(MAX_NAME) },
@@ -164,7 +192,7 @@ fun SetupScreen(onDone: () -> Unit, onCancel: (() -> Unit)? = null) {
             onSave = {
                 val c = corners.value ?: return@NamesStep
                 val frameSize = tappedSize.value ?: return@NamesStep
-                AppGraph.applySetup(TableSetup(c, zoneA.value, zoneB.value, SetupLogic.clampAspect(aspect)), frameSize)
+                AppGraph.applySetup(TableSetup(c, zoneA.value, zoneB.value, SetupLogic.clampAspect(aspect), tableView), frameSize)
                 // Compared with the names shown when setup opened, so a rename made meanwhile on a
                 // phone is not undone by an untouched field.
                 SetupLogic.renameCommands(names, nameA, nameB).forEach { AppGraph.session.apply(it, TABLET) }
@@ -179,6 +207,8 @@ fun SetupScreen(onDone: () -> Unit, onCancel: (() -> Unit)? = null) {
 private fun CornersStep(
     corners: MutableState<List<Pt>?>,
     cornersSize: MutableState<ImageSize?>,
+    tableView: TableView,
+    onTableView: (TableView) -> Unit,
     onCancel: (() -> Unit)?,
     onNext: (Bitmap, ImageSize, List<Pt>) -> Unit,
 ) {
@@ -201,6 +231,11 @@ private fun CornersStep(
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            Text("Where is the tablet?", color = Color.White)
+            Row(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChoiceButton("Behind a player", tableView == TableView.PLAYER_SIDE, dark = true) { onTableView(TableView.PLAYER_SIDE) }
+                ChoiceButton("End of the table", tableView == TableView.TABLE_END, dark = true) { onTableView(TableView.TABLE_END) }
+            }
             Text("Drag the corners to the four corners of the play area", color = Color.White)
             error?.let { Text(it, color = Color(0xFFFF8A80), modifier = Modifier.padding(top = 6.dp)) }
         }
@@ -232,6 +267,19 @@ private fun CornersStep(
                     }
                 },
             ) { Text("Next") }
+        }
+    }
+}
+
+/** A two-state choice button: filled when [selected], outlined otherwise; at least 48 dp high. */
+@Composable
+private fun ChoiceButton(label: String, selected: Boolean, dark: Boolean = false, onClick: () -> Unit) {
+    val mod = Modifier.heightIn(min = 48.dp)
+    if (selected) {
+        Button(onClick = onClick, modifier = mod) { Text(label) }
+    } else {
+        OutlinedButton(onClick = onClick, modifier = mod, colors = if (dark) overlayOutlined() else ButtonDefaults.outlinedButtonColors()) {
+            Text(label)
         }
     }
 }
@@ -360,6 +408,9 @@ private fun AreasStep(
     onAspect: (Float) -> Unit,
     zoneA: MutableState<ZoneRect>,
     zoneB: MutableState<ZoneRect>,
+    tableView: TableView,
+    aOnLeft: Boolean,
+    onALeft: (Boolean) -> Unit,
     labelA: String,
     labelB: String,
     onBack: () -> Unit,
@@ -384,7 +435,16 @@ private fun AreasStep(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Mark each player's area", style = MaterialTheme.typography.titleLarge)
-            Text("Drag a box to move it; drag its corners to resize it. $labelA sits at the tablet's edge.")
+            if (tableView == TableView.TABLE_END) {
+                Text("Drag a box to move it; drag its corners to resize it.")
+                Text("Player on the left:")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChoiceButton(labelA, aOnLeft) { onALeft(true) }
+                    ChoiceButton(labelB, !aOnLeft) { onALeft(false) }
+                }
+            } else {
+                Text("Drag a box to move it; drag its corners to resize it. $labelA sits at the tablet's edge.")
+            }
             Spacer(Modifier.size(8.dp))
             Text("Table shape (width ÷ height): ${String.format(Locale.US, "%.2f", aspect)}")
             Text(
@@ -465,6 +525,7 @@ private fun DrawScope.drawZone(z: ZoneRect, label: String, color: Color, textMea
 
 @Composable
 private fun NamesStep(
+    tableView: TableView,
     nameA: String,
     nameB: String,
     onNameA: (String) -> Unit,
@@ -478,7 +539,7 @@ private fun NamesStep(
             OutlinedTextField(
                 value = nameA,
                 onValueChange = onNameA,
-                label = { Text("Player A (tablet's edge)") },
+                label = { Text(if (tableView == TableView.TABLE_END) "Player A" else "Player A (tablet's edge)") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 modifier = Modifier.fillMaxWidth(),
@@ -486,7 +547,7 @@ private fun NamesStep(
             OutlinedTextField(
                 value = nameB,
                 onValueChange = onNameB,
-                label = { Text("Player B (across the table)") },
+                label = { Text(if (tableView == TableView.TABLE_END) "Player B" else "Player B (across the table)") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 modifier = Modifier.fillMaxWidth(),

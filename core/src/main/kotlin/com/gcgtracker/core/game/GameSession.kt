@@ -8,6 +8,7 @@ import com.gcgtracker.core.persist.SavedGame
 import com.gcgtracker.core.track.Detection
 import com.gcgtracker.core.track.Pt
 import com.gcgtracker.core.track.TableSetup
+import com.gcgtracker.core.track.TableView
 import com.gcgtracker.core.track.TrackEvent
 import com.gcgtracker.core.track.Tracker
 import com.gcgtracker.core.track.TrackerConfig
@@ -240,6 +241,7 @@ class GameSession(
         cards = cards.values.filter { !it.ignored }.sortedBy { it.trackId }.map { it.toView() },
         log = log.toList().asReversed(),
         canUndo = undo.isNotEmpty(),
+        tableView = setup?.view ?: TableView.PLAYER_SIDE,
     )
 
     private fun name(c: TableCard) = c.card?.name ?: UNKNOWN
