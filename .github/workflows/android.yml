@@ -19,6 +19,12 @@ jobs:
         run: python3 -m unittest discover -s tools/tests
       - name: Unit tests and debug APK
         run: ./gradlew test :app:assembleDebug
+      - name: APK contains the phone page and the card list
+        run: |
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          for f in web/index.html cards_en.json; do
+            unzip -l "$apk" | grep -q "$f" || { echo "::error::$f is missing from $apk"; exit 1; }
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: GCG-Table-Tracker-apk

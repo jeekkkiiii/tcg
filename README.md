@@ -26,7 +26,7 @@ To update later, download and open the new file the same way. It installs over t
 3. Next, draw a box around each player's battle area and base: drag a box to move it, drag its corners to resize it, then tap **Next**. Player A is the side nearest the tablet; Player B is across the table.
 4. Give each side a name, then tap Save.
 
-You only need to do this again if the tablet or stand moves. If the camera view changes, the app shows "Camera view changed — redo setup". If the tablet rotates (some Android 16 devices do this), the app asks you to redo setup too.
+You only need to do this again if the tablet or stand moves. If the camera view changes, the app shows "Camera view changed — redo setup". If the tablet rotates 90°, the app asks you to redo setup; if it's flipped upside down, redo setup yourself.
 
 For good card detection:
 
@@ -38,7 +38,7 @@ For good card detection:
 - **Unknown cards:** a card the app sees but can't name shows as "?". Tap it and type part of its name, then pick it from the list. Use **Custom card** for a card that isn't listed, or **Ignore** for a stray card that isn't part of the game.
 - **Editing a card:** tap a card to open its panel. You can change damage with − and +, pair a pilot, add buffs (**This turn** or **Permanent**), set it to Auto, Active or Rested, change which card it is, or remove it.
 - **End Turn:** tap it when your turn finishes. Buffs marked "this turn" clear; permanent ones stay.
-- **Undo:** reverses your last change. **Log** lists everything that has happened.
+- **Undo:** reverses the most recent change made by anyone, on the tablet or a phone. **Log** lists everything that has happened.
 - **Moving cards:** slide or lift cards as you normally would. If you pick a card up and put it back down close to where it was within about 3 seconds, the app knows it's the same card and keeps its stats.
 - **"Removed?" prompts:** when a card is out of view for more than about 3 seconds, the app asks "<card> removed?". Its stats are kept until you answer. Tap **Removed** if it left play, or **Still here** if it's only covered (for example, by another card). If the app has spotted a new, unnamed card where the missing one was, the prompt also shows **It's this card**: tap it to move the stats onto that card. The new card's panel offers the same choice ("Same as lost …?").
 - **New Game:** starts a fresh game after you confirm.
