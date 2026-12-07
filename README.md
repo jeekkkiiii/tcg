@@ -39,7 +39,8 @@ For good card detection:
 - **Editing a card:** tap a card to open its panel. You can change damage with − and +, pair a pilot, add buffs (**This turn** or **Permanent**), set it to Auto, Active or Rested, change which card it is, or remove it.
 - **End Turn:** tap it when your turn finishes. Buffs marked "this turn" clear; permanent ones stay.
 - **Undo:** reverses your last change. **Log** lists everything that has happened.
-- **"Removed?" prompts:** when a card disappears from view, the app asks whether it was removed. Tap **Removed** if it left play, or **Still here** if it was only hidden.
+- **Moving cards:** slide or lift cards as you normally would. If you pick a card up and put it back down close to where it was within about 3 seconds, the app knows it's the same card and keeps its stats.
+- **"Removed?" prompts:** when a card is out of view for more than about 3 seconds, the app asks "<card> removed?". Its stats are kept until you answer. Tap **Removed** if it left play, or **Still here** if it's only covered (for example, by another card). If the app has spotted a new, unnamed card where the missing one was, the prompt also shows **It's this card**: tap it to move the stats onto that card. The new card's panel offers the same choice ("Same as lost …?").
 - **New Game:** starts a fresh game after you confirm.
 
 The game saves itself and comes back where you left it if the app is closed or the tablet restarts.

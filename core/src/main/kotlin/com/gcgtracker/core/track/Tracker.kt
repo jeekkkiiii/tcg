@@ -8,6 +8,12 @@ data class TrackerConfig(
     val restFrames: Int = 3,
     val matchFactor: Float = 0.6f,
     val relinkFactor: Float = 1.5f,
+    /**
+     * A new track can take over a missing track's id only if the missing track had already been
+     * unseen this long when the new one was first seen: a lifted card leaves a gap, while a card
+     * covered just as another is laid beside it does not.
+     */
+    val relinkGapMs: Long = 300,
 )
 
 /** A confirmed track the tracker still follows: its last reported center and restedness. */
@@ -55,6 +61,13 @@ private fun initialRested(deg: Float) = restVote(deg) ?: (fold(deg) in 45f..135f
  * - New tracks are tentative until matched in `confirmFrames` consecutive frames; a tentative
  *   track missing from any frame is discarded. Confirmed tracks survive `graceMs` unseen, then
  *   emit [TrackEvent.Lost] once and are dropped.
+ * - Within-grace relink: when a tentative track confirms within `relinkFactor × longSide` of the
+ *   last observed center of a confirmed track that is missing (unseen this frame, still within
+ *   grace, and already unseen for `relinkGapMs` when the new track was first seen), it takes over
+ *   that track's id instead of appearing: [TrackEvent.Moved] (and [TrackEvent.RestedChanged] if
+ *   needed) is emitted, never Appeared or Lost. Only when unambiguous: the size ratio passes the
+ *   size gate, every other missing track is at least twice as far, and no other track confirming
+ *   in the same frame is within twice the distance of the missing one.
  * - Center and long side are smoothed with an EMA (α 0.5). [TrackEvent.Moved] is emitted when
  *   the smoothed center is more than 0.01 (table-height units) from the last reported center.
  * - Rested flips only after `restFrames` consecutive frames that clearly disagree with the current
@@ -70,6 +83,7 @@ class Tracker(
     private class Track(d: Detection) {
         var id = 0 // assigned on confirmation
         var confirmed = false
+        var firstSeenMs = 0L
         var hits = 1
         var lastSeenMs = 0L
         var observed = d.center
@@ -121,6 +135,7 @@ class Tracker(
             }
         }
 
+        val missing = tracks.filter { it.confirmed && it !in matched && nowMs - it.lastSeenMs <= cfg.graceMs }
         val iter = tracks.iterator()
         while (iter.hasNext()) {
             val t = iter.next()
@@ -137,9 +152,20 @@ class Tracker(
 
         for ((j, d) in inZone.withIndex()) {
             if (j in usedDets) continue
-            val t = Track(d).also { it.lastSeenMs = nowMs }
-            tracks += t
-            maybeConfirm(t, events)
+            tracks += Track(d).also { it.lastSeenMs = nowMs; it.firstSeenMs = nowMs }
+        }
+
+        val confirming = tracks.filter { !it.confirmed && it.hits >= cfg.confirmFrames }
+        val stillMissing = missing.toMutableList()
+        for (t in confirming) {
+            val m = handOverTarget(t, stillMissing, confirming)
+            if (m == null) {
+                confirm(t, events)
+            } else {
+                takeOver(t, m, events)
+                stillMissing -= m
+                tracks -= m
+            }
         }
         return events
     }
@@ -164,7 +190,6 @@ class Tracker(
 
         if (!t.confirmed) {
             t.hits++
-            maybeConfirm(t, events)
             return
         }
         if (setup.dist(t.center, t.reported) > MOVE_EPS) {
@@ -174,12 +199,33 @@ class Tracker(
         if (restedFlipped) events += TrackEvent.RestedChanged(t.id, t.rested)
     }
 
-    private fun maybeConfirm(t: Track, events: MutableList<TrackEvent>) {
-        if (t.hits < cfg.confirmFrames) return
+    private fun confirm(t: Track, events: MutableList<TrackEvent>) {
         t.confirmed = true
         t.id = nextId++
         t.reported = t.center
         events += TrackEvent.Appeared(t.id, sideOf(t.center), t.center, t.rested, t.longSide)
+    }
+
+    /** The missing track [t] should take over (see the class doc), or null. */
+    private fun handOverTarget(t: Track, missing: List<Track>, confirming: List<Track>): Track? {
+        val ranked = missing.map { it to setup.dist(it.observed, t.center) }.sortedBy { it.second }
+        val (m, d) = ranked.firstOrNull() ?: return null
+        if (d >= cfg.relinkFactor * m.longSide) return null
+        if (ranked.size > 1 && ranked[1].second < 2 * d) return null
+        if (t.firstSeenMs - m.lastSeenMs < cfg.relinkGapMs) return null
+        val ratio = t.longSide / m.longSide
+        if (ratio < MIN_SIZE_RATIO || ratio > MAX_SIZE_RATIO) return null
+        if (confirming.any { it !== t && setup.dist(m.observed, it.center) < 2 * d }) return null
+        return m
+    }
+
+    /** Confirms [t] as the continuation of the missing track [m]: same id, reported as a move. */
+    private fun takeOver(t: Track, m: Track, events: MutableList<TrackEvent>) {
+        t.confirmed = true
+        t.id = m.id
+        t.reported = t.center
+        events += TrackEvent.Moved(t.id, t.center)
+        if (t.rested != m.rested) events += TrackEvent.RestedChanged(t.id, t.rested)
     }
 
     /** The zone containing [p]; if both or neither do, the one whose center is nearer. */

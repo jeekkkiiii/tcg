@@ -272,4 +272,43 @@ class TrackerTest {
         assertEquals(1, f.tracker.liveIds().size)
         assertTrue(id !in f.tracker.liveIds())
     }
+
+    // ---- within-grace relink ----
+
+    @Test fun cardLiftedAndPutBackNearbyKeepsItsId() {
+        val f = Frames()
+        val id = f.confirm(det(.5f, .8f)).single().id
+        repeat(10) { assertEquals(emptyList(), f.step()) } // lifted for 1 s
+        // Put back .06 away: beyond match reach (.048), within relink reach (1.5 × .08).
+        val ev = (1..3).flatMap { f.step(det(.5f, .74f)) }
+        assertTrue(ev.none { it is Appeared || it is Lost }, "$ev")
+        val m = ev.filterIsInstance<Moved>().single()
+        assertEquals(id, m.id)
+        assertEquals(.74f, m.center.y, 1e-4f)
+        assertEquals(setOf(id), f.tracker.liveIds())
+        repeat(40) { assertTrue(f.step(det(.5f, .74f)).none { it is Lost || it is Appeared }) }
+    }
+
+    @Test fun ambiguousMissingCardsAreNotHandedOver() {
+        val f = Frames()
+        val (a, b) = f.confirm(det(.45f, .8f), det(.55f, .8f)).map { it.id }
+        repeat(10) { f.step() } // both lifted
+        // A card lands between them: .08 from each.
+        val ev = (1..3).flatMap { f.step(det(.5f, .8f)) }
+        val n = ev.filterIsInstance<Appeared>().single().id
+        assertTrue(n != a && n != b)
+        assertTrue(ev.none { it is Moved }, "$ev")
+        val later = (1..40).flatMap { f.step(det(.5f, .8f)) }
+        assertEquals(setOf(a, b), later.filterIsInstance<Lost>().map { it.id }.toSet())
+    }
+
+    @Test fun differentSizedBlobDoesNotTakeOverAMissingCard() {
+        val f = Frames()
+        val id = f.confirm(det(.5f, .8f)).single().id
+        repeat(10) { f.step() }
+        val big = Detection(Pt(.5f, .74f), .11f, .08f, 0f) // 1.375 × the card: outside the size gate
+        val ev = (1..3).flatMap { f.step(big) }
+        assertTrue(ev.filterIsInstance<Appeared>().single().id != id, "$ev")
+        assertTrue(ev.none { it is Moved }, "$ev")
+    }
 }

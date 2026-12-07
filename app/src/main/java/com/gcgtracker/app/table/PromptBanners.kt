@@ -21,7 +21,10 @@ import com.gcgtracker.core.game.CardView
 import com.gcgtracker.core.game.Command
 import com.gcgtracker.core.game.TrackStatus
 
-/** "<name> removed?" for every LOST card, with Removed / Still here — the same as the phone page. */
+/**
+ * "<name> removed?" for every LOST card, with Removed / Still here, plus "It's this card" when an
+ * unidentified card seen where it was suggests it (links them) — the same as the phone page.
+ */
 @Composable
 internal fun PromptBanners(cards: List<CardView>, onCommand: (Command) -> Unit, modifier: Modifier = Modifier) {
     val lost = cards.filter { it.card.status == TrackStatus.LOST }
@@ -44,6 +47,15 @@ internal fun PromptBanners(cards: List<CardView>, onCommand: (Command) -> Unit, 
                 Button(onClick = { onCommand(Command.ConfirmRemoved(id)) }) { Text("Removed") }
                 OutlinedButton(onClick = { onCommand(Command.KeepHidden(id)) }, colors = overlayOutlinedColors()) {
                     Text("Still here")
+                }
+                val holder = cards.firstOrNull {
+                    it.card.status == TrackStatus.VISIBLE && it.card.card == null && it.card.suggestedLink == id
+                }
+                if (holder != null) {
+                    OutlinedButton(
+                        onClick = { onCommand(Command.LinkLost(newTrackId = holder.card.trackId, lostTrackId = id)) },
+                        colors = overlayOutlinedColors(),
+                    ) { Text("It's this card") }
                 }
             }
         }

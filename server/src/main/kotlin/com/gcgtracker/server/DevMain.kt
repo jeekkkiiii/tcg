@@ -27,6 +27,8 @@ fun main() {
     session.putCard(TableCard(5, Side.B, 0.40f, 0.2f, card = char))
     session.putCard(TableCard(6, Side.B, 0.60f, 0.2f, card = exBase))
     session.putCard(TableCard(7, Side.B, 0.80f, 0.2f, status = TrackStatus.LOST, card = zaku))
+    // An unidentified card seen where the lost Zaku was: its prompt offers "It's this card".
+    session.putCard(TableCard(8, Side.B, 0.82f, 0.25f, suggestedLink = 7))
     session.apply(Command.Damage(1, 1), "Demo")
     session.apply(Command.SetPilot(1, amuro.id), "Demo")
     session.apply(Command.AddBuff(5, 1, 0, permanent = false), "Demo")

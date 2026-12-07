@@ -36,10 +36,13 @@ class SessionTrackingTest {
     private fun GameSession.card(id: Int) = cards().single { it.trackId == id }
     private fun GameSession.ok(c: Command) = assertTrue(apply(c, "T").isSuccess, "$c")
 
-    /** Confirms one card at (x, y) and returns its track id. */
-    private fun GameSession.place(x: Float, y: Float): Int {
+    /**
+     * Confirms one card at (x, y) and returns its track id. Cards not in [stay] are unseen
+     * meanwhile; a card unseen for a while is "lifted", and one put down near it may continue it.
+     */
+    private fun GameSession.place(x: Float, y: Float, vararg stay: Detection): Int {
         val before = cards().map { it.trackId }.toSet()
-        frames(3, det(x, y))
+        frames(3, det(x, y), *stay)
         return cards().single { it.trackId !in before }.trackId
     }
 
@@ -140,13 +143,13 @@ class SessionTrackingTest {
     @Test fun noSuggestionWhenFarOrForVisible() {
         val s = session()
         val visible = s.place(.1f, .8f)
-        val zakuId = s.place(.5f, .8f)
+        val zakuId = s.place(.5f, .8f, det(.1f, .8f))
         s.ok(Identify(zakuId, "U-1"))
         s.frames(32, det(.1f, .8f)) // zaku lost, the other stays visible
         assertEquals(TrackStatus.LOST, s.card(zakuId).status)
-        val far = s.place(.8f, .8f) // .3 away > 1.5 × .08
+        val far = s.place(.8f, .8f, det(.1f, .8f)) // .3 away > 1.5 × .08
         assertNull(s.card(far).suggestedLink)
-        val nearVisible = s.place(.15f, .8f) // .08 table-height units from a VISIBLE card: not a candidate
+        val nearVisible = s.place(.15f, .8f, det(.1f, .8f), det(.8f, .8f)) // .08 table-height units from a VISIBLE card: not a candidate
         assertNull(s.card(nearVisible).suggestedLink)
         assertEquals(TrackStatus.VISIBLE, s.card(visible).status)
     }
@@ -241,8 +244,8 @@ class SessionTrackingTest {
         val s = session()
         val old = s.place(.5f, .8f)
         s.ok(Identify(old, "U-1"))
-        val far = s.place(.6f, .8f)       // .16 table-height units away
-        val known = s.place(.5f, .72f)    // near, but identified
+        val far = s.place(.6f, .8f, det(.5f, .8f))                    // .16 table-height units away
+        val known = s.place(.5f, .72f, det(.5f, .8f), det(.6f, .8f))  // near, but identified
         s.ok(Identify(known, "U-1"))
         s.frames(32, det(.6f, .8f), det(.5f, .72f))
         assertEquals(TrackStatus.LOST, s.card(old).status)
@@ -487,5 +490,24 @@ class SessionTrackingTest {
             assertEquals(1, left.damage, "dx $dx: $left")
             assertEquals(2, right.damage, "dx $dx: $right")
         }
+    }
+
+    // ---- F3: within-grace relink ----
+
+    @Test fun cardPutBackNearbyWithinGraceKeepsItsStatsSilently() {
+        val s = session()
+        val id = s.place(.5f, .8f)
+        s.ok(Identify(id, "U-1"))
+        s.ok(Damage(id, 1))
+        s.frames(10)                   // lifted for 1 s
+        s.frames(3, det(.5f, .74f))    // put back .06 away
+        val c = s.cards().single()
+        assertEquals(id, c.trackId)
+        assertEquals(TrackStatus.VISIBLE, c.status)
+        assertEquals(1, c.damage)
+        assertEquals(.74f, c.y, 1e-3f)
+        s.frames(40, det(.5f, .74f))
+        assertEquals(TrackStatus.VISIBLE, s.card(id).status)
+        assertEquals(2, s.view.value.log.size)
     }
 }

@@ -135,6 +135,20 @@ test('lost prompt removed', async () => {
   assert(await a.getByTestId('card-7').evaluate((e) => e.classList.contains('dim')), 'card-7 greyed');
 });
 
+test('lost prompt links the card seen in its place', async () => {
+  const a = await phone('A');
+  assert(/Unknown card/.test(await text(a, 'card-8')), 'card-8 unknown');
+  const link = a.getByTestId('prompt-7').getByTestId('prompt-link-7');
+  assert((await link.innerText()).trim() === "It's this card", 'button label: ' + await link.innerText());
+  await link.click();
+  await waitFor(async () => (await a.getByTestId('prompt-7').count()) === 0 && (await a.getByTestId('card-7').count()) === 0, 'prompt and lost card gone');
+  await waitFor(async () => /Zaku/.test(await text(a, 'card-8')), 'card-8 has the Zaku');
+  // Undo brings the lost card back still lost, so its prompt returns.
+  await a.getByTestId('undo').click();
+  await a.getByTestId('prompt-7').waitFor();
+  assert(/Unknown card/.test(await text(a, 'card-8')), 'card-8 unknown again');
+});
+
 test('reconnects after server restart', async () => {
   const a = await phone('A');
   await a.getByTestId('card-1').waitFor();
