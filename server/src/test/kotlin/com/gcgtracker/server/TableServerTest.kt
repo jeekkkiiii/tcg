@@ -10,6 +10,7 @@ import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.readRawBytes
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
@@ -31,9 +32,11 @@ class TableServerTest {
         it.putCard(TableCard(1, Side.A, 0.5f, 0.8f, card = gundam))
     }
 
-    private fun ApplicationTestBuilder.setup(session: GameSession) {
-        application { tableModule(session, db) }
+    private fun ApplicationTestBuilder.setup(session: GameSession, snapshot: () -> DebugSnapshot? = { null }) {
+        application { tableModule(session, db, snapshot) }
     }
+
+    private val snap = DebugSnapshot(byteArrayOf(-119, 80, 78, 71, 1, 2, 3), """{"setup":{}}""", 1_700_000_000_000L)
 
     private fun frame(m: ClientMessage) = Frame.Text(ProtocolJson.encodeToString(ClientMessage.serializer(), m))
 
@@ -45,6 +48,43 @@ class TableServerTest {
         val r = client.get("/")
         assertEquals(HttpStatusCode.OK, r.status)
         assertTrue(r.bodyAsText().contains("<title>GCG Table Tracker</title>"))
+    }
+
+    @Test fun snapshotMissingIs404() = testApplication {
+        setup(newSession())
+        assertEquals(HttpStatusCode.NotFound, client.get("/debug/snapshot.png").status)
+        assertEquals(HttpStatusCode.NotFound, client.get("/debug/setup.json").status)
+    }
+
+    @Test fun snapshotServedWhenPresent() = testApplication {
+        setup(newSession()) { snap }
+        val png = client.get("/debug/snapshot.png")
+        assertEquals(HttpStatusCode.OK, png.status)
+        assertEquals("image/png", png.headers["Content-Type"])
+        assertEquals("no-store", png.headers["Cache-Control"])
+        assertTrue(png.readRawBytes().contentEquals(snap.png))
+        val json = client.get("/debug/setup.json")
+        assertEquals(HttpStatusCode.OK, json.status)
+        assertTrue(json.headers["Content-Type"]!!.startsWith("application/json"))
+        assertEquals(snap.setupJson, json.bodyAsText())
+    }
+
+    @Test fun debugPageListsLinks() = testApplication {
+        setup(newSession()) { snap }
+        val page = client.get("/debug").bodyAsText()
+        assertTrue(page.contains("/debug/snapshot.png") && page.contains("/debug/setup.json"))
+        val none = testNone()
+        assertTrue(none.contains("No snapshot yet"))
+        assertTrue(!none.contains("/debug/snapshot.png"))
+    }
+
+    private suspend fun testNone(): String {
+        var body = ""
+        testApplication {
+            setup(newSession())
+            body = client.get("/debug").bodyAsText()
+        }
+        return body
     }
 
     @Test fun cardSearch() = testApplication {

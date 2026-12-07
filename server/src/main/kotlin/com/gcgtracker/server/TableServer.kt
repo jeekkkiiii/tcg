@@ -13,6 +13,7 @@ import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.http.content.staticResources
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
@@ -35,7 +36,10 @@ private const val MAX_PORT = 8090
 /** Largest WebSocket frame accepted; real messages are well under 1 KB. */
 private const val MAX_FRAME = 65_536L
 
-fun Application.tableModule(session: GameSession, cardDb: CardDb) {
+/** A raw camera frame (PNG) and the setup JSON it was taken with, for tuning detection off-device. */
+data class DebugSnapshot(val png: ByteArray, val setupJson: String, val takenAtMs: Long)
+
+fun Application.tableModule(session: GameSession, cardDb: CardDb, snapshot: () -> DebugSnapshot? = { null }) {
     install(WebSockets) {
         maxFrameSize = MAX_FRAME
         // Pings find phones that vanished (Wi-Fi off, browser killed) and drop their sessions.
@@ -94,14 +98,46 @@ fun Application.tableModule(session: GameSession, cardDb: CardDb) {
                 pusher.cancel()
             }
         }
+        get("/debug/snapshot.png") {
+            val snap = snapshot() ?: return@get call.respond(HttpStatusCode.NotFound)
+            call.response.headers.append("Cache-Control", "no-store")
+            call.respondBytes(snap.png, ContentType.Image.PNG)
+        }
+        get("/debug/setup.json") {
+            val snap = snapshot() ?: return@get call.respond(HttpStatusCode.NotFound)
+            call.response.headers.append("Cache-Control", "no-store")
+            call.respondText(snap.setupJson, ContentType.Application.Json)
+        }
+        get("/debug") {
+            val snap = snapshot()
+            call.response.headers.append("Cache-Control", "no-store")
+            call.respondText(debugPage(snap), ContentType.Text.Html)
+        }
         staticResources("/", "web")
     }
+}
+
+private fun debugPage(snap: DebugSnapshot?): String {
+    val body = if (snap == null) {
+        "<p>No snapshot yet \u2014 tap Snapshot on the tablet</p>"
+    } else {
+        val time = java.time.Instant.ofEpochMilli(snap.takenAtMs).toString()
+        "<p>Taken $time</p>" +
+            "<p><a href=\"/debug/snapshot.png\" download=\"snapshot.png\">Download snapshot.png</a></p>" +
+            "<p><a href=\"/debug/setup.json\" download=\"setup.json\">Download setup.json</a></p>"
+    }
+    return "<!doctype html><html><head><meta charset=\"utf-8\">" +
+        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
+        "<title>Debug snapshot</title>" +
+        "<style>body{font-family:sans-serif;margin:24px}a{display:block;font-size:24px;padding:16px 0}</style>" +
+        "</head><body><h1>Debug snapshot</h1>$body</body></html>"
 }
 
 class TableServer(
     private val session: GameSession,
     private val cardDb: CardDb,
     private val preferredPort: Int = 8080,
+    private val snapshot: () -> DebugSnapshot? = { null },
 ) {
     private var engine: EmbeddedServer<*, *>? = null
 
@@ -114,7 +150,7 @@ class TableServer(
         check(engine == null) { "already started" }
         val last = maxOf(preferredPort, MAX_PORT)
         for (port in preferredPort..last) {
-            val e = embeddedServer(CIO, port = port, host = "0.0.0.0") { tableModule(session, cardDb) }
+            val e = embeddedServer(CIO, port = port, host = "0.0.0.0") { tableModule(session, cardDb, snapshot) }
             try {
                 e.start(wait = false)
                 engine = e

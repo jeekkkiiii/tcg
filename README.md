@@ -63,6 +63,17 @@ Any phone can edit any card, so both players can fix mistakes.
 
 **"Camera view changed — redo setup".** The tablet or stand has moved or rotated. Tap **Setup** on the banner or in the top bar and go through setup again.
 
+## Sending a snapshot for tuning
+
+If cards aren't detected, a real camera frame helps tune the detector.
+
+1. Put cards face up on the table as in a game, including a few dark ones.
+2. On the tablet, tap **Log** and then **Snapshot** (under "Debug"). A message shows the address to open.
+3. On a phone on the same Wi-Fi, open `http://<tablet address>/debug` (for example `http://192.168.1.20:8080/debug`).
+4. Download both files, `snapshot.png` and `setup.json`, and send them.
+
+In the same place, **Show detections** outlines what the detector sees in thin cyan on the tablet's video.
+
 ## Updating the card list
 
 ```

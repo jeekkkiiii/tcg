@@ -2,6 +2,9 @@ package com.gcgtracker.app.camera
 
 import com.gcgtracker.core.track.Detection
 import com.gcgtracker.core.track.TableSetup
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Runs the card detector on each analyzed frame and feeds the result to the game session.
@@ -31,6 +34,11 @@ class DetectionLoop<F>(
         fun release()
     }
 
+    private val _lastDetections = MutableStateFlow<List<Detection>>(emptyList())
+
+    /** The raw detector output of the latest processed frame (for the debug overlay). */
+    val lastDetections: StateFlow<List<Detection>> = _lastDetections.asStateFlow()
+
     private var detector: Detector<F>? = null
     private var detectorSetup: TableSetup? = null
     private var hasDetectorSetup = false
@@ -50,6 +58,7 @@ class DetectionLoop<F>(
             warnLimited("frame skipped: detection failed", e, nowMs)
             return
         }
+        _lastDetections.value = dets
         onDetections(dets, nowMs)
     }
 

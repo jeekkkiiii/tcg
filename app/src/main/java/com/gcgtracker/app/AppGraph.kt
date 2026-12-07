@@ -10,7 +10,12 @@ import com.gcgtracker.app.setup.SetupStore
 import com.gcgtracker.core.cards.CardDb
 import com.gcgtracker.core.game.GameSession
 import com.gcgtracker.core.track.TableSetup
+import com.gcgtracker.server.DebugSnapshot
 import com.gcgtracker.server.TableServer
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -26,6 +31,8 @@ import org.opencv.android.OpenCVLoader
 object AppGraph {
     private const val TAG = "AppGraph"
     private const val AUTOSAVE_INTERVAL_MS = 1000L
+    private const val SNAPSHOT_PNG = "snapshot.png"
+    private const val SNAPSHOT_JSON = "setup.json"
 
     lateinit var cardDb: CardDb
         private set
@@ -61,6 +68,10 @@ object AppGraph {
     private val storeDispatcher = Dispatchers.IO.limitedParallelism(1)
 
     private var initialized = false
+    private lateinit var debugDir: File
+
+    /** The latest debug snapshot; the files in [debugDir] keep it across restarts. */
+    @Volatile private var snapshot: DebugSnapshot? = null
 
     fun init(ctx: Context) {
         if (initialized) return
@@ -83,7 +94,8 @@ object AppGraph {
             _setup.value = it.setup
         }
 
-        server = TableServer(session, cardDb)
+        debugDir = File(app.filesDir, "debug")
+        server = TableServer(session, cardDb, snapshot = ::currentSnapshot)
         scope.launch(Dispatchers.IO) {
             try {
                 _port.value = server.start()
@@ -106,6 +118,48 @@ object AppGraph {
         _setupImageSize.value = imageSize // before the setup, so readers never pair it with a stale size
         _setup.value = s
         scope.launch(storeDispatcher) { setupStore.save(SavedSetup(s, imageSize)) }
+    }
+
+    /** Memory first, then the files of an earlier run; null if there is none. */
+    private fun currentSnapshot(): DebugSnapshot? {
+        snapshot?.let { return it }
+        return try {
+            val png = File(debugDir, SNAPSHOT_PNG)
+            val json = File(debugDir, SNAPSHOT_JSON)
+            if (!png.isFile || !json.isFile) return null
+            DebugSnapshot(png.readBytes(), json.readText(), png.lastModified())
+                .also { snapshot = it }
+        } catch (e: Exception) {
+            Log.w(TAG, "could not read the saved snapshot", e)
+            null
+        }
+    }
+
+    /** Keeps [s] in memory and writes it to disk (atomically per file) on the store thread. */
+    suspend fun saveSnapshot(s: DebugSnapshot) {
+        snapshot = s
+        withContext(storeDispatcher) {
+            try {
+                debugDir.mkdirs()
+                writeAtomically(File(debugDir, SNAPSHOT_PNG), s.png)
+                writeAtomically(File(debugDir, SNAPSHOT_JSON), s.setupJson.toByteArray(Charsets.UTF_8))
+            } catch (e: Exception) {
+                Log.w(TAG, "could not save the snapshot", e)
+            }
+        }
+    }
+
+    private fun writeAtomically(file: File, bytes: ByteArray) {
+        val tmp = File(file.parentFile, "${file.name}.tmp")
+        try {
+            FileOutputStream(tmp).use { out ->
+                out.write(bytes)
+                out.fd.sync()
+            }
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } finally {
+            tmp.delete()
+        }
     }
 
     /** Saves the game now (e.g. when the app goes to the background), off the caller's thread. */

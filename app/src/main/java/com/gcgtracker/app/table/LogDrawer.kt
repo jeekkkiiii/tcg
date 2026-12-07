@@ -17,7 +17,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,7 +43,13 @@ private val TIME = DateTimeFormatter.ofPattern("HH:mm")
  * already starts with who made the edit. Tapping outside closes it.
  */
 @Composable
-internal fun LogDrawer(log: List<LogEntry>, onClose: () -> Unit) {
+internal fun LogDrawer(
+    log: List<LogEntry>,
+    showDetections: Boolean,
+    onShowDetections: (Boolean) -> Unit,
+    onSnapshot: () -> Unit,
+    onClose: () -> Unit,
+) {
     Box(
         Modifier
             .fillMaxSize()
@@ -63,6 +71,13 @@ internal fun LogDrawer(log: List<LogEntry>, onClose: () -> Unit) {
                     Text("Log", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                     TextButton(onClick = onClose) { Text("Close") }
                 }
+                Text("Debug", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(onClick = onSnapshot) { Text("Snapshot") }
+                    Text("Show detections", modifier = Modifier.weight(1f).padding(start = 16.dp))
+                    Switch(checked = showDetections, onCheckedChange = onShowDetections)
+                }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 val entries = log.take(LOG_LIMIT)
                 if (entries.isEmpty()) {
                     Text("No edits yet", modifier = Modifier.padding(top = 12.dp))

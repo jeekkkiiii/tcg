@@ -27,7 +27,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gcgtracker.core.game.CardView
 import com.gcgtracker.core.game.TrackStatus
+import com.gcgtracker.core.track.Detection
 import com.gcgtracker.core.track.Pt
+import androidx.compose.ui.graphics.Path
 
 /** How far above a card's center its chip sits. */
 private val CHIP_LIFT = 24.dp
@@ -40,6 +42,7 @@ private val ChipWhite = Color.White
 private val UpGreen = Color(0xFF81C784)
 private val DownRed = Color(0xFFFF8A80)
 private val AlertRed = Color(0xFFFF5252)
+private val DetectionCyan = Color(0xFF00E5FF)
 private val SelectedBlue = Color(0xFF4FC3F7)
 
 internal fun Tone.color() = when (this) {
@@ -60,6 +63,8 @@ internal fun TableOverlay(
     selectedId: Int?,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    detections: List<Detection> = emptyList(),
+    tableAspect: Float = 1f,
 ) {
     val density = LocalDensity.current
     val hitRadius = with(density) { HIT_RADIUS.toPx() }
@@ -80,6 +85,17 @@ internal fun TableOverlay(
         },
     ) {
         val m = mapper ?: return@Canvas
+        val outline = Stroke(1.dp.toPx())
+        for (d in detections) {
+            val pts = detectionCorners(d, tableAspect).map { m.toView(it) }
+            if (pts.any { !it.x.isFinite() || !it.y.isFinite() }) continue
+            val path = Path().apply {
+                moveTo(pts[0].x, pts[0].y)
+                for (i in 1..3) lineTo(pts[i].x, pts[i].y)
+                close()
+            }
+            drawPath(path, DetectionCyan, style = outline)
+        }
         val lift = CHIP_LIFT.toPx()
         for ((cv, label) in chips) {
             val center = m.toView(Pt(cv.card.x, cv.card.y))

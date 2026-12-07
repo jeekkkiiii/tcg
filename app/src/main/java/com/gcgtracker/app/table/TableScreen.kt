@@ -26,6 +26,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,7 +45,16 @@ import com.gcgtracker.app.setup.SetupLogic
 import com.gcgtracker.core.game.Command
 import com.gcgtracker.core.track.TableSetup
 import com.gcgtracker.vision.Homography
+import com.gcgtracker.app.camera.CameraPipeline
+import com.gcgtracker.app.net.LocalAddress
+import com.gcgtracker.app.setup.SavedSetup
+import com.gcgtracker.app.setup.SetupCodec
+import com.gcgtracker.server.DebugSnapshot
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 
 /** Author of every edit made on the tablet. */
 private const val TABLET = "Tablet"
@@ -76,9 +86,12 @@ fun TableScreen(onOpenSetup: () -> Unit) {
 
     var selectedId by rememberSaveable { mutableStateOf<Int?>(null) }
     var showLog by rememberSaveable { mutableStateOf(false) }
+    var showDetections by remember { mutableStateOf(false) }
+    val rawDetections by loop.lastDetections.collectAsState()
     var showJoin by rememberSaveable { mutableStateOf(false) }
     var confirmNewGame by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val onCommand: (Command) -> Unit = remember(context) {
         { cmd ->
             AppGraph.session.apply(cmd, TABLET).onFailure {
@@ -98,6 +111,8 @@ fun TableScreen(onOpenSetup: () -> Unit) {
             selectedId = selectedId,
             onSelect = { selectedId = it },
             modifier = Modifier.fillMaxSize(),
+            detections = if (showDetections) rawDetections else emptyList(),
+            tableAspect = setup?.tableAspect ?: 1f,
         )
         Column(
             Modifier
@@ -121,7 +136,15 @@ fun TableScreen(onOpenSetup: () -> Unit) {
             if (cameraChanged) CameraChangedBanner(onOpenSetup)
             PromptBanners(view.cards, onCommand)
         }
-        if (showLog) LogDrawer(view.log, onClose = { showLog = false })
+        if (showLog) {
+            LogDrawer(
+                view.log,
+                showDetections = showDetections,
+                onShowDetections = { showDetections = it },
+                onSnapshot = { pipeline?.let { p -> scope.launch { takeSnapshot(context, p, tappedSize) } } },
+                onClose = { showLog = false },
+            )
+        }
     }
 
     val selected = selectedId?.let { id -> view.cards.firstOrNull { it.card.trackId == id } }
@@ -198,4 +221,28 @@ fun CameraChangedBanner(onOpenSetup: () -> Unit, modifier: Modifier = Modifier) 
         Text("Camera view changed — redo setup", color = Color.White)
         Button(onClick = onOpenSetup) { Text("Setup") }
     }
+}
+
+/**
+ * Saves the latest raw camera frame (PNG) and the current setup as the debug snapshot, encoding
+ * off the main thread, then tells the user where to download it.
+ */
+private suspend fun takeSnapshot(context: android.content.Context, pipeline: CameraPipeline, tappedSize: ImageSize?) {
+    val setup = AppGraph.setup.value
+    val png = withContext(Dispatchers.Default) {
+        pipeline.latestFrameBitmap()?.let { bmp ->
+            ByteArrayOutputStream().also { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        }
+    }
+    if (png == null || setup == null) {
+        val why = if (png == null) "no camera frame yet" else "no table setup yet"
+        Toast.makeText(context, "Couldn't take a snapshot: $why", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val json = SetupCodec.encode(SavedSetup(setup, tappedSize))
+    AppGraph.saveSnapshot(DebugSnapshot(png, json, System.currentTimeMillis()))
+    val address = withContext(Dispatchers.IO) { LocalAddress.current() }
+    val port = AppGraph.port.value
+    val where = if (address != null && port != null) "http://$address:$port/debug" else "the tablet's /debug page"
+    Toast.makeText(context, "Snapshot saved \u2014 on a phone open $where", Toast.LENGTH_LONG).show()
 }

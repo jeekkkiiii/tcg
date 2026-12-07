@@ -64,6 +64,7 @@ main { padding: 0 12px; }
 [data-trend="down"] { color: var(--down); }
 
 .log-wrap { padding: 0 12px 28px; }
+.debug-link { display: block; margin-top: 10px; font-size: 12px; color: var(--muted); }
 .log { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto; font-size: 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
 .log li { padding: 8px 12px; border-bottom: 1px solid var(--line); color: var(--muted); }
 .log li:last-child { border: 0; }
