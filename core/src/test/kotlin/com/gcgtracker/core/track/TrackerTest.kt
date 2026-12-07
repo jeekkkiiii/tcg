@@ -21,6 +21,13 @@ val testSetup = TableSetup(
     tableAspect = 1.6f,
 )
 
+/** The tablet at the end of the table: zone A the left half, zone B the right half. */
+val endSetup = testSetup.copy(
+    zoneA = ZoneRect(.03f, .03f, .47f, .97f),
+    zoneB = ZoneRect(.53f, .03f, .97f, .97f),
+    view = TableView.TABLE_END,
+)
+
 fun det(x: Float, y: Float, deg: Float = 0f) = Detection(Pt(x, y), .08f, .057f, deg)
 
 /** Feeds frames 100 ms apart. */
@@ -187,6 +194,31 @@ class TrackerTest {
         assertEquals(emptyList(), rested.step(det(.5f, .8f, 20f)))
         assertEquals(emptyList(), rested.step(det(.5f, .8f, 160f)))
         assertEquals(listOf<TrackEvent>(RestedChanged(rid, false)), rested.step(det(.5f, .8f, 20f)))
+    }
+
+    @Test fun endViewRotatesRestedAxis() {
+        // Tablet at the end of the table: players sit left and right, so a card pointing across
+        // the table (90°) is upright and one pointing at the tablet (0°) is rested.
+        val end = Frames(Tracker(endSetup))
+        val up = end.confirm(det(.25f, .5f, 90f)).single()
+        assertEquals(false, up.rested)
+        assertEquals(Side.A, up.side)
+        val r = Frames(Tracker(endSetup)).confirm(det(.75f, .5f, 0f)).single()
+        assertEquals(true, r.rested)
+        assertEquals(Side.B, r.side)
+
+        // The dead band is rotated with the axis: diagonal noise around 45° does not flip an
+        // upright card, ±5° noise around 90° keeps it upright, and 0° frames rest it.
+        val diagonal = listOf(40f, 50f, 45f, 42f, 48f, 44f, 46f, 41f, 49f, 45f)
+        repeat(3) { diagonal.forEach { d -> assertEquals(emptyList(), end.step(det(.25f, .5f, d)), "deg $d") } }
+        listOf(85f, 95f, 90f, 87f, 93f).forEach { d -> assertEquals(emptyList(), end.step(det(.25f, .5f, d)), "deg $d") }
+        assertEquals(emptyList(), end.step(det(.25f, .5f, 0f)))
+        assertEquals(emptyList(), end.step(det(.25f, .5f, 0f)))
+        assertEquals(listOf<TrackEvent>(RestedChanged(up.id, true)), end.step(det(.25f, .5f, 0f)))
+        // ...and back: 90° frames stand it up again.
+        assertEquals(emptyList(), end.step(det(.25f, .5f, 90f)))
+        assertEquals(emptyList(), end.step(det(.25f, .5f, 90f)))
+        assertEquals(listOf<TrackEvent>(RestedChanged(up.id, false)), end.step(det(.25f, .5f, 90f)))
     }
 
     @Test fun restedNeedsStableFrames() {

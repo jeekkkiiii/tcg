@@ -29,12 +29,22 @@ sealed interface TrackEvent {
 private fun fold(deg: Float) = ((deg % 180f) + 180f) % 180f
 
 /**
- * What one frame's long-axis angle says about restedness, with a dead band around the diagonals:
- * true (sideways) for 55°..125°, false (upright) below 35° or above 145°, null in between.
- * Angles are folded into 0..180 first.
+ * The long-axis angle measured from the upright direction for [view]: as is for
+ * [TableView.PLAYER_SIDE] (players near and far, so vertical is upright), and turned by 90° for
+ * [TableView.TABLE_END] (players left and right, so horizontal is upright). Folded into 0..180.
  */
-internal fun restVote(deg: Float): Boolean? {
-    val d = fold(deg)
+private fun fromUpright(deg: Float, view: TableView) = when (view) {
+    TableView.PLAYER_SIDE -> fold(deg)
+    TableView.TABLE_END -> fold(deg + 90f)
+}
+
+/**
+ * What one frame's long-axis angle says about restedness, with a dead band around the diagonals:
+ * true (sideways) for 55°..125° from upright, false (upright) below 35° or above 145°, null in
+ * between. The angle is taken from the upright direction for [view] (see [fromUpright]).
+ */
+internal fun restVote(deg: Float, view: TableView): Boolean? {
+    val d = fromUpright(deg, view)
     return when {
         d in 55f..125f -> true
         d < 35f || d > 145f -> false
@@ -43,7 +53,7 @@ internal fun restVote(deg: Float): Boolean? {
 }
 
 /** Initial state for a new track: the vote, or the nearer side of 45°/135° inside the dead band. */
-private fun initialRested(deg: Float) = restVote(deg) ?: (fold(deg) in 45f..135f)
+private fun initialRested(deg: Float, view: TableView) = restVote(deg, view) ?: (fromUpright(deg, view) in 45f..135f)
 
 /**
  * Turns per-frame [Detection]s into stable card identities.
@@ -72,7 +82,8 @@ private fun initialRested(deg: Float) = restVote(deg) ?: (fold(deg) in 45f..135f
  * - Center and long side are smoothed with an EMA (α 0.5). [TrackEvent.Moved] is emitted when
  *   the smoothed center is more than 0.01 (table-height units) from the last reported center.
  * - Rested flips only after `restFrames` consecutive frames that clearly disagree with the current
- *   state (see [restVote]); a dead-band frame breaks the run.
+ *   state (see [restVote]); a dead-band frame breaks the run. Upright follows [TableSetup.view]:
+ *   a vertical long axis for [TableView.PLAYER_SIDE], a horizontal one for [TableView.TABLE_END].
  *
  * Not thread-safe; [GameSession] calls it under its lock.
  */
@@ -81,7 +92,7 @@ class Tracker(
     val cfg: TrackerConfig = TrackerConfig(),
     firstId: Int = 1,
 ) {
-    private class Track(d: Detection) {
+    private class Track(d: Detection, view: TableView) {
         var id = 0 // assigned on confirmation
         var confirmed = false
         var firstSeenMs = 0L
@@ -91,7 +102,7 @@ class Tracker(
         var center = d.center
         var longSide = d.longSide
         var reported = d.center
-        var rested = initialRested(d.longAxisDeg)
+        var rested = initialRested(d.longAxisDeg, view)
         var restStreak = 0
     }
 
@@ -169,7 +180,7 @@ class Tracker(
 
         for ((j, d) in inZone.withIndex()) {
             if (j in usedDets) continue
-            tracks += Track(d).also { it.lastSeenMs = nowMs; it.firstSeenMs = nowMs }
+            tracks += Track(d, setup.view).also { it.lastSeenMs = nowMs; it.firstSeenMs = nowMs }
         }
 
         val confirming = tracks.filter { !it.confirmed && it.hits >= cfg.confirmFrames }
@@ -193,7 +204,7 @@ class Tracker(
         t.center = Pt(ema(t.center.x, d.center.x), ema(t.center.y, d.center.y))
         t.longSide = ema(t.longSide, d.longSide)
 
-        val vote = restVote(d.longAxisDeg)
+        val vote = restVote(d.longAxisDeg, setup.view)
         var restedFlipped = false
         if (vote != null && vote != t.rested) {
             if (++t.restStreak >= cfg.restFrames) {

@@ -203,4 +203,54 @@ class CardDetectorTest {
         assertEquals(first, detector.detect(frame))
         frame.release(); empty.release(); detector.release()
     }
+
+    /** Runs one detector over [frame] [frames] times (the typical size settles) and returns the last result. */
+    private fun detectRepeatedly(frame: Mat, frames: Int = 4): List<Detection> {
+        val detector = CardDetector(testSetup)
+        var ds = emptyList<Detection>()
+        repeat(frames) { ds = detector.detect(frame) }
+        detector.release()
+        return ds
+    }
+
+    private fun countFound(ds: List<Detection>, at: List<Pt>, tol: Float = .03f): Int =
+        at.count { p -> ds.any { hypot(it.center.x - p.x, it.center.y - p.y) <= tol } }
+
+    @Test fun darkFrontOnBlackTableIsDetected() {
+        val face = RealCardTable.load("cards/barbatos-front-300.png")
+        val frame = RealCardTable.render(face, RealCardTable.SIX, lum = 30.0, gain = 1.0, cardLong = .12)
+        val ds = detectRepeatedly(frame)
+        val found = countFound(ds, RealCardTable.SIX)
+        assertTrue(found >= 5, "found $found of 6 dark fronts: $ds")
+        assertTrue(ds.size <= 6, "extra detections: $ds")
+        face.release(); frame.release()
+    }
+
+    @Test fun darkFrontsFoundAcrossExposures() {
+        // Too strong a boost amplifies noise and loses far-side cards at high gain.
+        val face = RealCardTable.load("cards/barbatos-front-300.png")
+        for (lum in listOf(12.0, 30.0)) for (gain in listOf(1.0, 1.6)) for (long in listOf(.12, .09)) {
+            val frame = RealCardTable.render(face, RealCardTable.SIX, lum, gain, long)
+            val ds = detectRepeatedly(frame)
+            val found = countFound(ds, RealCardTable.SIX)
+            assertTrue(found >= 5 && ds.size <= 6, "lum $lum gain $gain long $long: found $found of 6 in $ds")
+            frame.release()
+        }
+        face.release()
+    }
+
+    @Test fun cardBackOnBlackTableIsDetected() {
+        val face = RealCardTable.load("cards/card-back-300.png")
+        val frame = RealCardTable.render(face, RealCardTable.SIX, lum = 30.0, gain = 1.0, cardLong = .12)
+        val ds = detectRepeatedly(frame)
+        assertEquals(6, countFound(ds, RealCardTable.SIX), "$ds")
+        assertEquals(6, ds.size, "$ds")
+        face.release(); frame.release()
+    }
+
+    @Test fun emptyBlackTableNoDetections() {
+        val frame = RealCardTable.render(null, emptyList(), lum = 30.0, gain = 1.6, cardLong = .12)
+        assertEquals(emptyList(), detectRepeatedly(frame))
+        frame.release()
+    }
 }

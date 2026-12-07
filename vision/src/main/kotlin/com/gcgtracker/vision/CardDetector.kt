@@ -9,6 +9,7 @@ import org.opencv.core.MatOfPoint
 import org.opencv.core.MatOfPoint2f
 import org.opencv.core.Point
 import org.opencv.core.Size
+import org.opencv.imgproc.CLAHE
 import org.opencv.imgproc.Imgproc
 import kotlin.math.atan2
 import kotlin.math.hypot
@@ -41,6 +42,18 @@ import kotlin.math.min
  *
  * [holdsCardsMin]: a non-card hole (e.g. a zone outline printed on the playmat) is searched for
  * cards when its area exceeds this × the typical card area (or [maxAreaFrac] with no estimate).
+ *
+ * [contrastBoost]: apply CLAHE (contrast-limited adaptive histogram equalisation, clip limit
+ * [claheClip], [claheTile] × [claheTile] tiles over the warped view) to the warped grey image
+ * before the blur. Card fronts are full-art with near-black borders, so on a black table their
+ * outline is only a few grey levels above the table and below the fixed Canny thresholds; CLAHE
+ * stretches that local contrast. It also stretches sensor noise, so the clip limit is kept low:
+ * with signed σ 6 noise, clip 3.0 on 8 × 8 tiles lost far-side cards at gain 1.6 and broke the
+ * synthetic-table tests (cards read too wide). Measured on real card images on a simulated black
+ * table (96 scenes: 4 fronts, table luminance 12 and 30, gain 1.0 and 1.6, long side 0.12 and
+ * 0.09, 3 noise seeds): no boost 522/576 found (dark front at luminance 30, gain 1.0: 0–1 of 6);
+ * clip 2.0 on 16 × 16 tiles 576/576, no detections on empty tables. Clip 1.5–2.0 with 12–20 tiles
+ * all gave 576/576; clip 2.5 broke an existing test.
  */
 data class DetectorConfig(
     val minAreaFrac: Float = 0.0012f,
@@ -57,12 +70,16 @@ data class DetectorConfig(
     val minTypicalSamples: Int = 3,
     val resetAfterFrames: Int = 15,
     val holdsCardsMin: Double = 1.2,
+    val contrastBoost: Boolean = true,
+    val claheClip: Double = 2.0,
+    val claheTile: Int = 16,
 )
 
 /**
  * Finds card-shaped rectangles in camera frames, in the top-down table view.
  *
- * Pipeline: grayscale → warp to the table view → 5×5 Gaussian blur → Canny → one 3×3 dilation →
+ * Pipeline: grayscale → warp to the table view → CLAHE contrast boost (see
+ * [DetectorConfig.contrastBoost]) → 5×5 Gaussian blur → Canny → one 3×3 dilation →
  * contour tree (RETR_TREE) → minimum-area rectangle, kept if its area, side ratio and fill pass
  * [DetectorConfig]. The tree is walked from the outside in and stops at the first card-shaped
  * contour on each branch, so edges inside a card (its art) never produce detections, while a
@@ -106,6 +123,8 @@ class CardDetector(setup: TableSetup, private val cfg: DetectorConfig = Detector
     private val kernel = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(3.0, 3.0))
     private val blurSize = Size(5.0, 5.0)
     private val corners = arrayOfNulls<Point>(4)
+    private val clahe: CLAHE? =
+        if (cfg.contrastBoost) Imgproc.createCLAHE(cfg.claheClip, Size(cfg.claheTile.toDouble(), cfg.claheTile.toDouble())) else null
 
     /** Rectangle areas (warped px²) of recent single-card detections, oldest first. */
     private val singleAreas = ArrayDeque<Double>()
@@ -131,6 +150,7 @@ class CardDetector(setup: TableSetup, private val cfg: DetectorConfig = Detector
         }
         // Converting before warping is equivalent and warps one channel instead of four.
         homography.warp(gray, table)
+        clahe?.apply(table, table)
         Imgproc.GaussianBlur(table, table, blurSize, 0.0)
         Imgproc.Canny(table, edges, cfg.canny1, cfg.canny2)
         Imgproc.dilate(edges, edges, kernel)
@@ -281,6 +301,8 @@ class CardDetector(setup: TableSetup, private val cfg: DetectorConfig = Detector
     /** Frees the native working memory. The detector must not be used afterwards. */
     fun release() {
         listOf(gray, table, edges, hierarchy, points2f, kernel).forEach { it.release() }
+        // The Java CLAHE has no release(); this frees its working buffers, the finalizer the rest.
+        clahe?.collectGarbage()
         homography.release()
     }
 }
