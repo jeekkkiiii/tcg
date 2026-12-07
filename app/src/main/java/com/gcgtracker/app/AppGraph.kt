@@ -97,9 +97,12 @@ object AppGraph {
         }
     }
 
-    /** Stores [s] (tapped in frames of [imageSize]), starts tracking with it and publishes it to [setup]. */
+    /**
+     * Stores [s] (tapped in frames of [imageSize]), starts tracking with it and publishes it to [setup].
+     * An unchanged setup (e.g. setup reopened only to rename players) does not restart tracking.
+     */
     fun applySetup(s: TableSetup, imageSize: ImageSize) {
-        session.setSetup(s)
+        if (s != _setup.value) session.setSetup(s)
         _setupImageSize.value = imageSize // before the setup, so readers never pair it with a stale size
         _setup.value = s
         scope.launch(storeDispatcher) { setupStore.save(SavedSetup(s, imageSize)) }

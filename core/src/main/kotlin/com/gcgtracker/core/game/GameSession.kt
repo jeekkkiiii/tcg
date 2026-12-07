@@ -29,9 +29,11 @@ private val REVIVABLE = setOf(TrackStatus.HIDDEN, TrackStatus.LOST)
 
 private class UndoEntry(
     val label: String,
-    val before: Map<Int, TableCard?>,
+    var before: Map<Int, TableCard?>,
     val turn: Side,
     val turnNumber: Int,
+    /** Undoing puts re-inserted cards back with their saved status (LinkLost) instead of HIDDEN. */
+    val keepStatus: Boolean = false,
 )
 
 private class Fail(msg: String) : Exception(msg)
@@ -74,8 +76,10 @@ class GameSession(
      * Starts tracking with a new table setup. Earlier tracks mean nothing in the new geometry:
      * unidentified and ignored cards are dropped; identified cards become RESTORING (10 s relink
      * window from now) so their stats survive and re-attach by position. Not logged, not undoable.
+     * A setup equal to the current one changes nothing (cards keep their tracks).
      */
     fun setSetup(setup: TableSetup) = synchronized(lock) {
+        if (setup == this.setup) return@synchronized
         val maxUsed = (cards.keys.asSequence() + undo.asSequence().flatMap { it.before.keys }).maxOrNull() ?: 0
         val firstId = maxOf(maxUsed + 1, tracker?.nextId ?: 1)
         tracker = Tracker(setup, trackerCfg, firstId)
@@ -235,6 +239,23 @@ class GameSession(
         bump()
     }
 
+    /**
+     * The card [old] now lives on as track [new] (a RESTORING card re-attached by the tracker,
+     * which is not itself undoable): earlier undo entries must act on [new], or undoing them would
+     * bring back a second copy under [old]. An entry that already holds [new] keeps its own
+     * before-image for it. (LinkLost needs no rename: it is undoable, so every earlier entry is
+     * reached only after the link itself is undone, which brings [old] back.)
+     */
+    private fun renameInUndo(old: Int, new: Int) {
+        for (u in undo) {
+            if (old !in u.before) continue
+            val m = LinkedHashMap(u.before)
+            val img = m.remove(old)
+            if (new !in m) m[new] = img?.copy(trackId = new)
+            u.before = m
+        }
+    }
+
     /** Invariant: a suggestedLink always names a card that still exists. */
     private fun dropDanglingLinks() {
         for (e in cards.entries) {
@@ -281,6 +302,7 @@ class GameSession(
             cards[e.id] = if (restoring != null) {
                 cards.remove(restoring.trackId)
                 restoreDeadlines.remove(restoring.trackId)
+                renameInUndo(restoring.trackId, e.id)
                 fresh.withStatsFrom(restoring)
             } else {
                 fresh.copy(suggestedLink = nearest(setOf(TrackStatus.LOST, TrackStatus.HIDDEN))?.trackId)

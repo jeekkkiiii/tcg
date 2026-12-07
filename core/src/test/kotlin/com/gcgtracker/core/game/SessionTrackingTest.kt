@@ -24,6 +24,9 @@ class SessionTrackingTest {
         tableAspect = 1.6f,
     )
 
+    /** A redone setup: the same table with the corners tapped a pixel off. */
+    private val setup2 = setup.copy(corners = setup.corners.map { Pt(it.x + 1f, it.y) })
+
     private var now = 0L
     private fun session() = GameSession(db) { now }.also { it.setSetup(setup) }
     private fun det(x: Float, y: Float, deg: Float = 0f) = Detection(Pt(x, y), .08f, .057f, deg)
@@ -198,7 +201,7 @@ class SessionTrackingTest {
         val unknown = s.place(.2f, .8f)
         val known = s.place(.6f, .8f)
         s.ok(Identify(known, "U-1"))
-        s.setSetup(setup)
+        s.setSetup(setup2)
         assertTrue(s.cards().none { it.trackId == unknown })
         assertEquals(TrackStatus.RESTORING, s.card(known).status)
         assertEquals(zaku, s.card(known).card)
@@ -338,7 +341,7 @@ class SessionTrackingTest {
         s.ok(Identify(known, "U-1"))
         val unknown = s.place(.8f, .8f)
         s.putCard(s.card(known).copy(suggestedLink = unknown))
-        s.setSetup(setup)
+        s.setSetup(setup2)
         s.assertNoDanglingLinks()
         assertNull(s.card(known).suggestedLink)
         assertNull(s.card(zakuId).suggestedLink)
@@ -397,5 +400,55 @@ class SessionTrackingTest {
         s.ok(KeepHidden(id))
         s.frames(3)
         assertEquals(TrackStatus.HIDDEN, s.card(id).status)
+    }
+
+    // ---- F1: undo across re-setup ----
+
+    @Test fun undoAfterResetupActsOnTheRelinkedCard() {
+        val s = session()
+        val old = s.place(.5f, .8f)
+        s.ok(Identify(old, "U-1"))
+        s.ok(Damage(old, 2))
+        s.setSetup(setup2)
+        val relinked = s.place(.5f, .8f)
+        assertTrue(relinked != old)
+        assertEquals(2, s.card(relinked).damage)
+        s.ok(Undo) // "Zaku II −2 HP"
+        val c = s.cards().single()
+        assertEquals(relinked, c.trackId)
+        assertEquals(TrackStatus.VISIBLE, c.status)
+        assertEquals(0, c.damage)
+        assertEquals(zaku, c.card)
+        s.ok(Undo) // "identified Zaku II"
+        assertNull(s.cards().single().card)
+    }
+
+    @Test fun unchangedSetupIsANoOp() {
+        val s = session()
+        val id = s.place(.5f, .8f)
+        s.ok(Identify(id, "U-1"))
+        val unknown = s.place(.2f, .8f)
+        val v = s.view.value
+        s.setSetup(setup.copy())
+        assertEquals(v, s.view.value)
+        s.frames(3, det(.5f, .8f), det(.2f, .8f))
+        assertEquals(TrackStatus.VISIBLE, s.card(id).status)
+        assertEquals(setOf(id, unknown), s.cards().map { it.trackId }.toSet())
+    }
+
+    @Test fun undoingALinkThenEarlierEditsLeavesNoDuplicate() {
+        val s = session()
+        val zakuId = s.place(.5f, .8f)
+        s.ok(Identify(zakuId, "U-1"))
+        s.ok(Damage(zakuId, 2))
+        s.passGrace()
+        val newId = s.place(.52f, .8f)
+        s.ok(LinkLost(newId, zakuId))
+        s.ok(Undo) // the link
+        s.ok(Undo) // the damage
+        val zakus = s.cards().filter { it.card != null }
+        assertEquals(listOf(zakuId), zakus.map { it.trackId })
+        assertEquals(0, zakus.single().damage)
+        assertNull(s.card(newId).card)
     }
 }

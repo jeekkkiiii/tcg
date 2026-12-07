@@ -112,7 +112,7 @@ class GameSessionRestoreTest {
         val id = s.cards().single().trackId
         assertTrue(s.apply(Command.Identify(id, "U-1"), "T").isSuccess)
         assertTrue(s.apply(Command.Damage(id, 2), "T").isSuccess)
-        s.setSetup(setup)
+        s.setSetup(setup.copy(corners = setup.corners.map { Pt(it.x + 1f, it.y) })) // redone, a pixel off
         assertEquals(TrackStatus.RESTORING, s.cards().single().status)
         s.frames(3, det(.61f, .8f))
         val c = s.cards().single()
