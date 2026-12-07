@@ -87,7 +87,8 @@ fun TableScreen(onOpenSetup: () -> Unit) {
     var selectedId by rememberSaveable { mutableStateOf<Int?>(null) }
     var showLog by rememberSaveable { mutableStateOf(false) }
     var showDetections by remember { mutableStateOf(false) }
-    val rawDetections by loop.lastDetections.collectAsState()
+    // Only collected while shown, so the screen does not recompose per frame otherwise.
+    val rawDetections by (if (showDetections) loop.lastDetections else NO_DETECTIONS).collectAsState()
     var showJoin by rememberSaveable { mutableStateOf(false) }
     var confirmNewGame by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
@@ -141,7 +142,14 @@ fun TableScreen(onOpenSetup: () -> Unit) {
                 view.log,
                 showDetections = showDetections,
                 onShowDetections = { showDetections = it },
-                onSnapshot = { pipeline?.let { p -> scope.launch { takeSnapshot(context, p, tappedSize) } } },
+                onSnapshot = {
+                    val p = pipeline
+                    if (p == null) {
+                        Toast.makeText(context, "Camera not ready", Toast.LENGTH_SHORT).show()
+                    } else {
+                        scope.launch { takeSnapshot(context, p, tappedSize) }
+                    }
+                },
                 onClose = { showLog = false },
             )
         }
@@ -172,6 +180,7 @@ fun TableScreen(onOpenSetup: () -> Unit) {
 }
 
 private val NO_SIZE = MutableStateFlow<Size?>(null)
+private val NO_DETECTIONS = MutableStateFlow<List<com.gcgtracker.core.track.Detection>>(emptyList())
 private val NO_MATRIX = MutableStateFlow<Matrix?>(null)
 
 /** Sets FLAG_KEEP_SCREEN_ON on the window while in the composition. */
@@ -231,7 +240,11 @@ private suspend fun takeSnapshot(context: android.content.Context, pipeline: Cam
     val setup = AppGraph.setup.value
     val png = withContext(Dispatchers.Default) {
         pipeline.latestFrameBitmap()?.let { bmp ->
-            ByteArrayOutputStream().also { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+            try {
+                ByteArrayOutputStream().also { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+            } finally {
+                bmp.recycle()
+            }
         }
     }
     if (png == null || setup == null) {
@@ -240,9 +253,10 @@ private suspend fun takeSnapshot(context: android.content.Context, pipeline: Cam
         return
     }
     val json = SetupCodec.encode(SavedSetup(setup, tappedSize))
-    AppGraph.saveSnapshot(DebugSnapshot(png, json, System.currentTimeMillis()))
+    val onDisk = AppGraph.saveSnapshot(DebugSnapshot(png, json, System.currentTimeMillis()))
     val address = withContext(Dispatchers.IO) { LocalAddress.current() }
     val port = AppGraph.port.value
     val where = if (address != null && port != null) "http://$address:$port/debug" else "the tablet's /debug page"
-    Toast.makeText(context, "Snapshot saved \u2014 on a phone open $where", Toast.LENGTH_LONG).show()
+    val saved = if (onDisk) "Snapshot saved" else "Snapshot saved (memory only \u2014 will be lost on restart)"
+    Toast.makeText(context, "$saved \u2014 on a phone open $where", Toast.LENGTH_LONG).show()
 }

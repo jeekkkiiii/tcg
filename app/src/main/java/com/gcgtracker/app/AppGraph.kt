@@ -136,15 +136,17 @@ object AppGraph {
     }
 
     /** Keeps [s] in memory and writes it to disk (atomically per file) on the store thread. */
-    suspend fun saveSnapshot(s: DebugSnapshot) {
+    suspend fun saveSnapshot(s: DebugSnapshot): Boolean {
         snapshot = s
-        withContext(storeDispatcher) {
+        return withContext(storeDispatcher) {
             try {
                 debugDir.mkdirs()
                 writeAtomically(File(debugDir, SNAPSHOT_PNG), s.png)
                 writeAtomically(File(debugDir, SNAPSHOT_JSON), s.setupJson.toByteArray(Charsets.UTF_8))
+                true
             } catch (e: Exception) {
                 Log.w(TAG, "could not save the snapshot", e)
+                false
             }
         }
     }
