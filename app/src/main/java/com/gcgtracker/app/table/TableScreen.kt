@@ -110,7 +110,8 @@ fun TableScreen(onOpenSetup: () -> Unit) {
         ) {
             TopBar(
                 view = view,
-                onEndTurn = { onCommand(Command.EndTurn) },
+                // The turn shown: a double tap fails ("turn already ended") instead of skipping a turn.
+                onEndTurn = { onCommand(Command.EndTurn(expectedTurn = view.turn)) },
                 onUndo = { onCommand(Command.Undo) },
                 onLog = { showLog = true },
                 onJoin = { showJoin = true },

@@ -41,10 +41,11 @@ async function waitFor(fn, msg, ms = 8000) {
 
 let browser;
 const pageErrors = [];
-async function phone(seat) {
+async function phone(seat, { beforeLoad } = {}) {
   const ctx = await browser.newContext({ viewport: VIEWPORT });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => pageErrors.push(e.message));
+  if (beforeLoad) await beforeLoad(page);
   await page.goto(URL_);
   await page.getByTestId('seat-' + seat).click();
   await page.getByTestId('turn').waitFor();
@@ -119,10 +120,34 @@ test('end turn clears this-turn buff', async () => {
   const base = await apOf(a, 'card-5');
   assert(await a.getByTestId('card-5').locator('[data-trend="up"]').count() > 0, 'AP shown as buffed (green)');
   const turnBefore = await text(a, 'turn');
+  const sent = [];
+  a.on('websocket', (w) => w.on('framesent', (f) => sent.push(String(f.payload))));
+  await a.reload(); // so the listener sees the new socket
+  await a.getByTestId('card-5').waitFor();
   await a.getByTestId('end-turn').click();
   await waitFor(async () => (await apOf(a, 'card-5')) === base - 1, 'buff cleared');
   assert(await a.getByTestId('card-5').locator('[data-trend="up"]').count() === 0, 'no green after end turn');
   assert((await text(a, 'turn')) !== turnBefore, 'turn indicator flipped');
+  // It says which turn it meant to end, so a second tap on a stale screen cannot skip a turn.
+  const endTurn = sent.map((p) => JSON.parse(p)).find((m) => m.command && m.command.type === 'endTurn');
+  assert(endTurn && endTurn.command.expectedTurn === 'A', 'endTurn carries expectedTurn A: ' + JSON.stringify(endTurn));
+});
+
+test('open edit panel is not rebuilt by unrelated updates', async () => {
+  const a = await phone('A');
+  const b = await phone('B');
+  await a.getByTestId('card-1').click();
+  await a.getByTestId('dmg-plus').evaluate((e) => { e.dataset.marker = 'same'; });
+  const before = await hpOf(a, 'card-5');
+  await b.getByTestId('card-5').click();
+  await b.getByTestId('dmg-plus').click();
+  await waitFor(async () => (await hpOf(a, 'card-5')) === before - 1, 'A sees card-5 change');
+  assert(await a.getByTestId('dmg-plus').evaluate((e) => e.dataset.marker === 'same'), 'dmg-plus button kept');
+  // A change to the open card itself does refresh the panel.
+  await b.locator('#ep-close').click();
+  await b.getByTestId('card-1').click();
+  await b.getByTestId('dmg-plus').click();
+  await waitFor(async () => (await a.getByTestId('dmg-plus').evaluate((e) => e.dataset.marker)) !== 'same', 'panel refreshed');
 });
 
 test('lost prompt removed', async () => {
@@ -147,6 +172,20 @@ test('lost prompt links the card seen in its place', async () => {
   await a.getByTestId('undo').click();
   await a.getByTestId('prompt-7').waitFor();
   assert(/Unknown card/.test(await text(a, 'card-8')), 'card-8 unknown again');
+});
+
+test('reconnects at once when the phone comes back online or to the foreground', async () => {
+  // Timers are frozen, so the backoff retry never fires: only the events can reconnect.
+  const a = await phone('A', { beforeLoad: (p) => p.clock.install() });
+  await a.getByTestId('card-1').waitFor();
+  await a.clock.pauseAt(Date.now() + 1000);
+  for (const ev of ['online', 'visibilitychange']) {
+    await stopServer();
+    await a.getByTestId('reconnecting').waitFor({ state: 'visible', timeout: 8000 });
+    await startServer();
+    await a.evaluate((name) => (name === 'online' ? window : document).dispatchEvent(new Event(name)), ev);
+    await a.getByTestId('reconnecting').waitFor({ state: 'hidden', timeout: 5000 });
+  }
 });
 
 test('reconnects after server restart', async () => {

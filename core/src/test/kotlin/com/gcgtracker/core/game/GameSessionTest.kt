@@ -44,14 +44,14 @@ class GameSessionTest {
         val s = withCards()
         s.ok(AddBuff(1, 1, 0, permanent = true)); s.ok(AddBuff(1, 0, 2, permanent = false))
         s.ok(AddBuff(2, 1, 1, permanent = false)); s.ok(Damage(2, 1))
-        s.ok(EndTurn)
+        s.ok(EndTurn())
         assertEquals(Buff(1, 0), s.card(1).permBuff)
         assertEquals(Buff(), s.card(1).turnBuff)
         assertEquals(Buff(), s.card(2).turnBuff)
         assertEquals(1, s.card(2).damage)
         assertEquals(Side.B, s.view.value.turn)
         assertEquals(1, s.view.value.turnNumber)
-        s.ok(EndTurn)
+        s.ok(EndTurn())
         assertEquals(Side.A, s.view.value.turn)
         assertEquals(2, s.view.value.turnNumber)
         s.ok(Undo)
@@ -122,7 +122,7 @@ class GameSessionTest {
         s.ok(SetRested(1, false)); assertEquals("T: set Zaku II active", s.view.value.log[0].text)
         s.ok(SetRested(1, null)); assertEquals("T: Zaku II rested: auto", s.view.value.log[0].text)
         s.ok(Identify(1, "U-2")); assertEquals("T: changed Zaku II to Gundam", s.view.value.log[0].text)
-        s.ok(EndTurn); assertEquals("T: ended turn", s.view.value.log[0].text)
+        s.ok(EndTurn()); assertEquals("T: ended turn", s.view.value.log[0].text)
         s.ok(Undo); assertEquals("T: undid “ended turn”", s.view.value.log[0].text)
         s.ok(RenameSide(Side.A, "Ann")); assertEquals("T: renamed Player A to Ann", s.view.value.log[0].text)
         assertEquals("Ann", s.view.value.sideNames[Side.A])
@@ -195,7 +195,7 @@ class GameSessionTest {
         val s = withCards()
         s.ok(Damage(1, 2))
         s.putCard(TableCard(3, Side.A, .2f, .2f, status = TrackStatus.LOST))
-        s.ok(EndTurn)
+        s.ok(EndTurn())
         s.ok(NewGame)
         val c = s.card(1)
         assertNull(c.card); assertEquals(0, c.damage)
@@ -242,7 +242,7 @@ class GameSessionTest {
     @Test fun undoEndTurnRestoresBuffsAndTurn() {
         val s = withCards()
         s.ok(AddBuff(1, 1, 0, false)); s.ok(AddBuff(2, 0, 2, false))
-        s.ok(EndTurn); s.ok(EndTurn)
+        s.ok(EndTurn()); s.ok(EndTurn())
         assertEquals(2, s.view.value.turnNumber)
         s.ok(Undo)
         assertEquals(Side.B, s.view.value.turn); assertEquals(1, s.view.value.turnNumber)
@@ -263,9 +263,70 @@ class GameSessionTest {
     @Test fun commandJsonRoundTrip() {
         val j = GameJson.json
         assertEquals(Damage(1, 2), j.decodeFromString<Command>("""{"type":"damage","trackId":1,"delta":2}"""))
-        for (c in listOf<Command>(EndTurn, Undo, NewGame, SetPilot(1, null), LinkLost(1, 2), RenameSide(Side.B, "x"))) {
+        for (c in listOf<Command>(EndTurn(), Undo, NewGame, SetPilot(1, null), LinkLost(1, 2), RenameSide(Side.B, "x"))) {
             assertEquals(c, j.decodeFromString<Command>(j.encodeToString<Command>(c)))
         }
-        assertEquals("""{"type":"endTurn"}""", j.encodeToString<Command>(EndTurn))
+        assertEquals("""{"type":"endTurn"}""", j.encodeToString<Command>(EndTurn()))
+    }
+
+    // ---- F5: input limits ----
+
+    @Test fun renameSideTrimsAndCapsAt24() {
+        val s = withCards()
+        s.ok(RenameSide(Side.A, "  " + "x".repeat(30) + "  "))
+        assertEquals("x".repeat(24), s.view.value.sideNames[Side.A])
+        assertTrue(s.apply(RenameSide(Side.B, "   "), "T").isFailure)
+    }
+
+    @Test fun customNameTrimsAndCapsAt40() {
+        val s = session()
+        s.putCard(TableCard(5, Side.A, .5f, .5f))
+        s.ok(IdentifyCustom(5, " " + "y".repeat(50), 1, 1, isBase = false))
+        assertEquals("y".repeat(40), s.card(5).card!!.name)
+        assertTrue(s.apply(IdentifyCustom(5, "  ", 1, 1, isBase = false), "T").isFailure)
+    }
+
+    @Test fun damageAndBuffsAreClamped() {
+        val s = withCards()
+        s.ok(Damage(1, 1_000_000))
+        assertEquals(99, s.card(1).damage)
+        repeat(12) { s.apply(Damage(1, Int.MAX_VALUE), "T") }
+        assertEquals(999, s.card(1).damage)
+        assertTrue(s.apply(Damage(1, 5), "T").isFailure, "no change at the cap")
+        s.ok(AddBuff(1, Int.MAX_VALUE, Int.MIN_VALUE, permanent = true))
+        assertEquals(Buff(99, -99), s.card(1).permBuff)
+        assertEquals("T: Zaku II +99 AP −99 HP permanently", s.view.value.log[0].text)
+        s.ok(AddBuff(1, -99, 0, permanent = true))
+        s.ok(AddBuff(1, -99, 0, permanent = true))
+        assertEquals(Buff(-99, -99), s.card(1).permBuff)
+        assertTrue(s.apply(AddBuff(1, -1, -1, permanent = true), "T").isFailure, "no change at the floor")
+        repeat(12) { s.apply(AddBuff(1, 0, 99, permanent = false), "T") }
+        assertEquals(Buff(0, 999), s.card(1).turnBuff)
+        assertTrue(s.apply(AddBuff(1, 0, 1, permanent = false), "T").isFailure, "no change at the cap")
+    }
+
+    @Test fun linkLostNeedsAnUnidentifiedNewCard() {
+        val s = withCards()
+        s.putCard(s.card(1).copy(status = TrackStatus.LOST))
+        val v = s.view.value
+        assertTrue(s.apply(LinkLost(2, 1), "T").isFailure) // 2 is a Gundam
+        assertEquals(v, s.view.value)
+        s.putCard(TableCard(7, Side.A, .3f, .3f))
+        s.ok(LinkLost(7, 1))
+    }
+
+    @Test fun endTurnWithStaleExpectedTurnFails() {
+        val s = withCards()
+        s.ok(EndTurn(expectedTurn = Side.A))
+        assertEquals(Side.B, s.view.value.turn)
+        val v = s.view.value
+        val r = s.apply(EndTurn(expectedTurn = Side.A), "T") // a second tap on a stale screen
+        assertEquals("turn already ended", r.exceptionOrNull()?.message)
+        assertEquals(v, s.view.value)
+        s.ok(EndTurn()) // no expectation: always ends
+        assertEquals(Side.A, s.view.value.turn)
+        val j = GameJson.json
+        assertEquals(EndTurn(), j.decodeFromString<Command>("""{"type":"endTurn"}"""))
+        assertEquals(EndTurn(Side.B), j.decodeFromString<Command>("""{"type":"endTurn","expectedTurn":"B"}"""))
     }
 }

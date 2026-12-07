@@ -125,7 +125,7 @@ class GameSessionRestoreTest {
         val a = GameSession(db) { now }
         a.putCard(zakuCard)
         a.apply(Command.RenameSide(Side.A, "Amuro"), "T")
-        a.apply(Command.EndTurn, "T")
+        a.apply(Command.EndTurn(), "T")
         val b = GameSession(db) { now }
         b.restore(SavedGameJson.decode(SavedGameJson.encode(a.save())), now)
         val v = b.view.value

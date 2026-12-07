@@ -1,5 +1,7 @@
 package com.gcgtracker.core.game
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -37,8 +39,13 @@ sealed interface Command {
     @Serializable @SerialName("link")
     data class LinkLost(val newTrackId: Int, val lostTrackId: Int) : Command
 
+    /**
+     * Ends the current turn. With [expectedTurn] set (the turn the sender's screen showed) it fails
+     * if that turn has already ended, so two players tapping at once do not skip a turn.
+     */
+    @OptIn(ExperimentalSerializationApi::class)
     @Serializable @SerialName("endTurn")
-    data object EndTurn : Command
+    data class EndTurn(@EncodeDefault(EncodeDefault.Mode.NEVER) val expectedTurn: Side? = null) : Command
 
     @Serializable @SerialName("undo")
     data object Undo : Command

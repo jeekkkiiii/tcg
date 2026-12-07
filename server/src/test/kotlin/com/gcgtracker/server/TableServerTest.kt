@@ -129,4 +129,34 @@ class TableServerTest {
             assertEquals("bad message", (e as ServerMessage.Error).message)
         }
     }
+
+    @Test fun oversizedFrameClosesTheConnection() = testApplication {
+        val session = newSession()
+        setup(session)
+        val c = createClient { install(WebSockets) }
+        withTimeout(10_000) {
+            c.webSocket("/ws") {
+                next()
+                send(frame(ClientMessage.Hello("x".repeat(70_000))))
+                // The server drops the connection instead of reading the frame.
+                while (true) {
+                    val r = incoming.receiveCatching()
+                    if (r.isClosed) break
+                }
+            }
+        }
+    }
+
+    @Test fun nextPortWhenTheFirstIsTaken() {
+        val db = CardDb(emptyList())
+        val a = TableServer(GameSession(db), db, 8085)
+        val b = TableServer(GameSession(db), db, 8085)
+        try {
+            val pa = a.start()
+            val pb = b.start()
+            assertTrue(pb > pa, "second server on a later port: $pa, $pb")
+        } finally {
+            b.stop(); a.stop()
+        }
+    }
 }

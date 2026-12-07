@@ -27,6 +27,28 @@ private const val RESTORE_WINDOW_MS = 10_000L
 
 private val REVIVABLE = setOf(TrackStatus.HIDDEN, TrackStatus.LOST)
 
+/** Longest side name and custom card name; longer ones are cut. */
+const val MAX_SIDE_NAME = 24
+const val MAX_CUSTOM_NAME = 40
+
+/** Largest change one Damage or AddBuff command can make to each value. */
+private const val MAX_STEP = 99
+
+/** Range of damage and of each buff total. */
+private const val MIN_TOTAL = -99
+private const val MAX_TOTAL = 999
+
+private fun step(n: Int) = n.coerceIn(-MAX_STEP, MAX_STEP)
+
+private fun total(n: Int) = n.coerceIn(MIN_TOTAL, MAX_TOTAL)
+
+/** Trims [raw] and cuts it to [max] characters; fails if nothing is left. */
+private fun cleanName(raw: String, max: Int): String {
+    val n = raw.trim().take(max).trim()
+    if (n.isEmpty()) fail("blank name")
+    return n
+}
+
 private class UndoEntry(
     val label: String,
     var before: Map<Int, TableCard?>,
@@ -390,11 +412,11 @@ class GameSession(
             }
             is Command.IdentifyCustom -> {
                 val c = get(cmd.trackId)
-                if (cmd.name.isBlank()) fail("blank name")
+                val name = cleanName(cmd.name, MAX_CUSTOM_NAME)
                 if (cmd.ap < 0 || cmd.hp < 1) fail("invalid stats")
                 val def = CardDef(
                     id = "custom-${c.trackId}-${++customSeq}",
-                    name = cmd.name.trim(),
+                    name = name,
                     kind = if (cmd.isBase) CardKind.BASE else CardKind.UNIT,
                     ap = cmd.ap, hp = cmd.hp, set = "CUSTOM",
                 )
@@ -407,7 +429,7 @@ class GameSession(
             }
             is Command.Damage -> {
                 val c = identified(cmd.trackId)
-                val newDamage = maxOf(0, c.damage + cmd.delta)
+                val newDamage = total(c.damage + step(cmd.delta)).coerceAtLeast(0)
                 val actual = newDamage - c.damage
                 if (actual == 0) fail("no change")
                 val text = if (actual > 0) "${name(c)} $MINUS$actual HP" else "${name(c)} +${-actual} HP"
@@ -426,17 +448,18 @@ class GameSession(
             is Command.AddBuff -> {
                 val c = identified(cmd.trackId)
                 if (cmd.ap == 0 && cmd.hp == 0) fail("empty buff")
+                val old = if (cmd.permanent) c.permBuff else c.turnBuff
+                val new = Buff(total(old.ap + step(cmd.ap)), total(old.hp + step(cmd.hp)))
+                if (new == old) fail("no change")
+                val ap = new.ap - old.ap
+                val hp = new.hp - old.hp
                 val parts = buildList {
-                    if (cmd.ap != 0) add("${fmt(cmd.ap)} AP")
-                    if (cmd.hp != 0) add("${fmt(cmd.hp)} HP")
+                    if (ap != 0) add("${fmt(ap)} AP")
+                    if (hp != 0) add("${fmt(hp)} HP")
                 }.joinToString(" ")
                 val text = "${name(c)} $parts " + if (cmd.permanent) "permanently" else "this turn"
                 commit(who, text, listOf(c.trackId)) {
-                    cards[c.trackId] = if (cmd.permanent) {
-                        c.copy(permBuff = Buff(c.permBuff.ap + cmd.ap, c.permBuff.hp + cmd.hp))
-                    } else {
-                        c.copy(turnBuff = Buff(c.turnBuff.ap + cmd.ap, c.turnBuff.hp + cmd.hp))
-                    }
+                    cards[c.trackId] = if (cmd.permanent) c.copy(permBuff = new) else c.copy(turnBuff = new)
                 }
             }
             is Command.SetRested -> {
@@ -472,6 +495,7 @@ class GameSession(
                 val lost = get(cmd.lostTrackId)
                 val new = get(cmd.newTrackId)
                 if (lost.trackId == new.trackId) fail("cannot link a card to itself")
+                if (new.card != null || new.ignored) fail("track ${new.trackId} is already a known card")
                 if (lost.status !in setOf(TrackStatus.LOST, TrackStatus.HIDDEN, TrackStatus.RESTORING)) {
                     fail("track ${lost.trackId} is not lost")
                 }
@@ -481,7 +505,8 @@ class GameSession(
                     cards.remove(lost.trackId)
                 }
             }
-            Command.EndTurn -> {
+            is Command.EndTurn -> {
+                if (cmd.expectedTurn != null && cmd.expectedTurn != turn) fail("turn already ended")
                 val touched = cards.values.filter { it.turnBuff != Buff() }.map { it.trackId }
                 commit(who, "ended turn", touched) {
                     for (id in touched) cards[id] = cards.getValue(id).copy(turnBuff = Buff())
@@ -524,8 +549,7 @@ class GameSession(
                 bump()
             }
             is Command.RenameSide -> {
-                val n = cmd.name.trim()
-                if (n.isEmpty()) fail("blank name")
+                val n = cleanName(cmd.name, MAX_SIDE_NAME)
                 val old = sideNames.getValue(cmd.side)
                 sideNames[cmd.side] = n
                 addLog(who, "$who: renamed $old to $n")

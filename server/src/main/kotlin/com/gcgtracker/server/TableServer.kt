@@ -17,6 +17,8 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.server.websocket.WebSockets
+import io.ktor.server.websocket.pingPeriod
+import io.ktor.server.websocket.timeout
 import io.ktor.server.websocket.webSocket
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
@@ -24,12 +26,22 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
 import com.gcgtracker.core.cards.CardDef
+import java.net.BindException
+import kotlin.time.Duration.Companion.seconds
 
 private const val MAX_NAME = 24
 private const val MAX_PORT = 8090
 
+/** Largest WebSocket frame accepted; real messages are well under 1 KB. */
+private const val MAX_FRAME = 65_536L
+
 fun Application.tableModule(session: GameSession, cardDb: CardDb) {
-    install(WebSockets)
+    install(WebSockets) {
+        maxFrameSize = MAX_FRAME
+        // Pings find phones that vanished (Wi-Fi off, browser killed) and drop their sessions.
+        pingPeriod = 15.seconds
+        timeout = 30.seconds
+    }
     routing {
         get("/api/cards") {
             val q = call.request.queryParameters["q"].orEmpty()
@@ -93,7 +105,10 @@ class TableServer(
 ) {
     private var engine: EmbeddedServer<*, *>? = null
 
-    /** Binds 0.0.0.0 on the first free port in preferredPort..8090; returns it. */
+    /**
+     * Binds 0.0.0.0 on the first free port in preferredPort..8090; returns it. Only "address in
+     * use" moves on to the next port; any other failure is logged and rethrown.
+     */
     @Synchronized
     fun start(): Int {
         check(engine == null) { "already started" }
@@ -105,7 +120,16 @@ class TableServer(
                 engine = e
                 return port
             } catch (ex: Exception) {
-                runCatching { e.stop(0, 0) }.let { }
+                try {
+                    e.stop(0, 0)
+                } catch (_: Exception) {
+                    // nothing was started
+                }
+                if (!ex.isBindFailure()) {
+                    System.err.println("TableServer: failed to start on port $port: $ex")
+                    ex.printStackTrace()
+                    throw ex
+                }
             }
         }
         throw IllegalStateException("no free port in $preferredPort..$last")
@@ -116,4 +140,8 @@ class TableServer(
         engine?.stop(500, 1000)
         engine = null
     }
+}
+
+private fun Throwable.isBindFailure(): Boolean = generateSequence(this) { it.cause }.any {
+    it is BindException || it.message?.contains("address already in use", ignoreCase = true) == true
 }

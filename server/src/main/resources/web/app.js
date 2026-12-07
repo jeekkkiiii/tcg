@@ -7,7 +7,9 @@ let seat = null;      // { seat: 'A'|'B'|'spectator', name }
 let view = null;      // latest GameView
 let ws = null;
 let retry = 0;
+let retryTimer = 0;
 let selected = null;  // trackId of card in edit panel
+let panelKey = null;  // what the edit panel was last built from (rebuilt only when it changes)
 let permanent = false; // buff-permanent toggle (local UI state)
 
 // ---------- seat ----------
@@ -78,10 +80,24 @@ function connect() {
     $('reconnecting').hidden = false;
     const delay = Math.min(1000 * 2 ** retry, 5000);
     retry++;
-    setTimeout(connect, delay);
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(connect, delay);
   };
   sock.onerror = () => { try { sock.close(); } catch { /* ignore */ } };
 }
+
+// A phone that slept or lost Wi-Fi reconnects as soon as it is back, instead of waiting out the
+// retry backoff. (Dead connections are otherwise found by the browser's close detection; the
+// server's WebSocket pings keep live ones open.)
+function reconnectNow() {
+  if (!seat || document.visibilityState === 'hidden') return;
+  if (ws && ws.readyState <= WebSocket.OPEN) return; // connecting or open
+  clearTimeout(retryTimer);
+  retry = 0;
+  connect();
+}
+document.addEventListener('visibilitychange', reconnectNow);
+window.addEventListener('online', reconnectNow);
 
 let toastTimer = 0;
 function toast(msg) {
@@ -227,6 +243,7 @@ function openPanel(id) {
 }
 function closePanel() {
   selected = null;
+  panelKey = null;
   $('edit-panel').hidden = true;
   document.body.classList.remove('sheet-open');
   if (view && seat) render();
@@ -239,6 +256,11 @@ function renderPanel() {
   if (!cv) { closePanel(); return; }
   const c = cv.card;
   const id = c.trackId;
+  // Rebuilding replaces the buttons, which can swallow a tap: only do it when something shown changed.
+  const lostName = c.suggestedLink != null ? cardName(view.cards.find((x) => x.card.trackId === c.suggestedLink) || { card: {} }) : '';
+  const key = JSON.stringify([cv, permanent, lostName]);
+  if (key === panelKey) return;
+  panelKey = key;
   $('ep-title').textContent = cv.card.card ? cardName(cv) : 'Unknown card';
 
   // link suggestion first for unidentified cards
@@ -358,7 +380,8 @@ $('ignore').addEventListener('click', () => {
   closePanel();
   cmd({ type: 'ignore', trackId: id });
 });
-$('end-turn').addEventListener('click', () => cmd({ type: 'endTurn' }));
+// expectedTurn: the turn this screen shows, so a second tap (or both players tapping) cannot skip a turn.
+$('end-turn').addEventListener('click', () => cmd({ type: 'endTurn', expectedTurn: view ? view.turn : null }));
 $('undo').addEventListener('click', () => cmd({ type: 'undo' }));
 
 // ---------- boot ----------
