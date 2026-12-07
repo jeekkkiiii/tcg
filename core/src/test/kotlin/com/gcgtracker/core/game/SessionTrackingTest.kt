@@ -510,4 +510,40 @@ class SessionTrackingTest {
         assertEquals(TrackStatus.VISIBLE, s.card(id).status)
         assertEquals(2, s.view.value.log.size)
     }
+
+    // ---- F4: undo brings prompts back ----
+
+    @Test fun undoOfStillHereMakesTheCardLostAgain() {
+        val s = session()
+        val (zakuId, newId) = s.lostWithSuggestion()
+        s.ok(KeepHidden(zakuId))
+        assertEquals(TrackStatus.HIDDEN, s.card(zakuId).status)
+        s.ok(Undo)
+        assertEquals(TrackStatus.LOST, s.card(zakuId).status)
+        assertEquals(zakuId, s.card(newId).suggestedLink)
+        s.frames(3, det(.52f, .8f))
+        assertEquals(TrackStatus.LOST, s.card(zakuId).status)
+    }
+
+    @Test fun undoOfLinkBringsTheLostCardBackLost() {
+        val s = session()
+        val (zakuId, newId) = s.lostWithSuggestion()
+        s.ok(LinkLost(newId, zakuId))
+        s.ok(Undo)
+        assertEquals(TrackStatus.LOST, s.card(zakuId).status)
+        assertEquals(zaku, s.card(zakuId).card)
+        assertNull(s.card(newId).card)
+        assertEquals(zakuId, s.card(newId).suggestedLink)
+        s.frames(3, det(.52f, .8f))
+        assertEquals(TrackStatus.LOST, s.card(zakuId).status)
+    }
+
+    @Test fun undoOfLinkOfAHiddenCardBringsItBackHidden() {
+        val s = session()
+        val (zakuId, newId) = s.lostWithSuggestion()
+        s.ok(KeepHidden(zakuId))
+        s.ok(LinkLost(newId, zakuId))
+        s.ok(Undo)
+        assertEquals(TrackStatus.HIDDEN, s.card(zakuId).status)
+    }
 }

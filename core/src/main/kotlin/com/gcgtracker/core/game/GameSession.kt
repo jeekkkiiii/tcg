@@ -235,9 +235,11 @@ class GameSession(
     }
 
     /** Records an undoable edit: [ids] are the cards whose before-image is saved. */
-    private fun commit(who: String, text: String, ids: Collection<Int>, edit: () -> Unit) {
+    private fun commit(
+        who: String, text: String, ids: Collection<Int>, keepStatus: Boolean = false, edit: () -> Unit,
+    ) {
         val before = ids.associateWith { cards[it] }
-        val entry = UndoEntry(text, before, turn, turnNumber)
+        val entry = UndoEntry(text, before, turn, turnNumber, keepStatus)
         edit()
         undo.addLast(entry)
         while (undo.size > 100) undo.removeFirst()
@@ -474,7 +476,7 @@ class GameSession(
                     fail("track ${lost.trackId} is not lost")
                 }
                 val ids = (listOf(new.trackId, lost.trackId) + suggesting(lost.trackId)).distinct()
-                commit(who, "re-linked ${name(lost)}", ids) {
+                commit(who, "re-linked ${name(lost)}", ids, keepStatus = true) {
                     cards[new.trackId] = new.withStatsFrom(lost).copy(suggestedLink = null)
                     cards.remove(lost.trackId)
                 }
@@ -497,8 +499,12 @@ class GameSession(
                     // leave an untracked "?" ghost.
                     else if (cur == null && b.card == null) continue
                     else cards[id] = if (cur != null) {
-                        b.copy(x = cur.x, y = cur.y, status = cur.status, detectedRested = cur.detectedRested)
-                    } else b.copy(status = TrackStatus.HIDDEN)
+                        // Undoing "Still here" makes the card LOST again, so its prompt returns.
+                        val status = if (b.status == TrackStatus.LOST && cur.status == TrackStatus.HIDDEN) {
+                            TrackStatus.LOST
+                        } else cur.status
+                        b.copy(x = cur.x, y = cur.y, status = status, detectedRested = cur.detectedRested)
+                    } else b.copy(status = if (e.keepStatus) reinsertedStatus(b.status) else TrackStatus.HIDDEN)
                 }
                 turn = e.turn
                 turnNumber = e.turnNumber
@@ -527,6 +533,12 @@ class GameSession(
             }
         }
     }
+
+    /**
+     * Status of a card an undone LinkLost puts back: LOST or HIDDEN as it was (a RESTORING card's
+     * window is over, so it comes back LOST). A live track still wins: see [reviveLiveTracks].
+     */
+    private fun reinsertedStatus(s: TrackStatus) = if (s == TrackStatus.HIDDEN) TrackStatus.HIDDEN else TrackStatus.LOST
 
     private fun identifyText(c: TableCard, def: CardDef) =
         if (c.card == null) "identified ${def.name}" else "changed ${name(c)} to ${def.name}"
