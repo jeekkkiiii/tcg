@@ -451,4 +451,41 @@ class SessionTrackingTest {
         assertEquals(0, zakus.single().damage)
         assertNull(s.card(newId).card)
     }
+
+    // ---- F2: re-attaching RESTORING neighbours ----
+
+    /**
+     * Two identified neighbours .0736 table-height units apart (left: damage 1, right: damage 2),
+     * re-setup, then both seen again shifted right by [dx] (normalized x). Returns the new cards.
+     */
+    private fun resetupNeighbours(dx: Float, rightFirst: Boolean): List<TableCard> {
+        now = 0L
+        val s = session()
+        s.frames(3, det(.40f, .8f), det(.446f, .8f))
+        val (l, r) = s.cards().sortedBy { it.x }.map { it.trackId }
+        s.ok(Identify(l, "U-1")); s.ok(Damage(l, 1))
+        s.ok(Identify(r, "U-1")); s.ok(Damage(r, 2))
+        s.setSetup(setup2)
+        val dets = listOf(det(.40f + dx, .8f), det(.446f + dx, .8f)).let { if (rightFirst) it.reversed() else it }
+        s.frames(3, *dets.toTypedArray())
+        s.assertNoDanglingLinks()
+        return s.cards().filter { it.trackId != l && it.trackId != r }.sortedBy { it.x }
+    }
+
+    @Test fun ambiguousRestoringNeighboursAreNeverSwapped() {
+        for (rightFirst in listOf(false, true)) {
+            val (left, right) = resetupNeighbours(.028f, rightFirst)
+            assertTrue(left.card == null || left.damage == 1, "left got the right card's stats: $left")
+            assertTrue(right.card == null || right.damage == 2, "right got the left card's stats: $right")
+            for (c in listOf(left, right)) if (c.card == null) assertTrue(c.suggestedLink != null, "unlinked card must get a suggestion: $c")
+        }
+    }
+
+    @Test fun clearRestoringNeighboursStillLinkAutomatically() {
+        for (dx in listOf(0f, .01f, .015f)) for (rightFirst in listOf(false, true)) {
+            val (left, right) = resetupNeighbours(dx, rightFirst)
+            assertEquals(1, left.damage, "dx $dx: $left")
+            assertEquals(2, right.damage, "dx $dx: $right")
+        }
+    }
 }

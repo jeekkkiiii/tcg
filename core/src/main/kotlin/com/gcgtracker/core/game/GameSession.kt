@@ -103,7 +103,13 @@ class GameSession(
     fun onDetections(dets: List<Detection>, nowMs: Long) = synchronized(lock) {
         val t = tracker ?: return@synchronized
         var changed = false
-        for (e in t.update(dets, nowMs)) changed = onTrackEvent(e) || changed
+        val events = t.update(dets, nowMs)
+        // Tracks appearing this frame that have not been applied yet (for mutual-nearest checks).
+        val pending = events.filterIsInstance<TrackEvent.Appeared>().toMutableList()
+        for (e in events) {
+            if (e is TrackEvent.Appeared) pending.remove(e)
+            changed = onTrackEvent(e, pending) || changed
+        }
         changed = reviveLiveTracks(t) || changed
         changed = expireRestoring(nowMs) || changed
         if (changed) bump()
@@ -267,7 +273,7 @@ class GameSession(
     /** Ids of cards whose suggestedLink points at [id] (so undo can restore their suggestion). */
     private fun suggesting(id: Int) = cards.values.filter { it.suggestedLink == id }.map { it.trackId }
 
-    private fun dist(a: TableCard, b: Pt) = tableDist(Pt(a.x, a.y), b, setup?.tableAspect ?: 1f)
+    private fun dist(a: TableCard, b: Pt) = tableDist(Pt(a.x, a.y), b, aspect())
 
     /**
      * For a card that just went LOST or HIDDEN: the nearest VISIBLE, unidentified, non-ignored card
@@ -287,25 +293,56 @@ class GameSession(
             .minByOrNull { it.second }?.first
     }
 
-    /** Applies one tracker event to [cards]; returns whether anything changed. */
-    private fun onTrackEvent(e: TrackEvent): Boolean = when (e) {
+    /**
+     * The RESTORING card a newly appeared track [e] may take over silently, or null. Only when
+     * unambiguous: the nearest RESTORING card R is within reach, the runner-up RESTORING card is at
+     * least twice as far (or absent), and [e] is R's nearest candidate among the unidentified
+     * VISIBLE cards and the tracks still [pending] this frame (mutual nearest). Otherwise the
+     * caller offers R as a suggestion only.
+     */
+    private fun restoringFor(e: TrackEvent.Appeared, pending: List<TrackEvent.Appeared>): Pair<TableCard, Boolean>? {
+        val ranked = cards.values
+            .filter { it.status == TrackStatus.RESTORING && !it.ignored }
+            .map { it to dist(it, e.center) }
+            .sortedBy { it.second }
+        val (r, d1) = ranked.firstOrNull() ?: return null
+        if (d1 >= trackerCfg.relinkFactor * e.longSide) return null
+        val runnerUpFar = ranked.size < 2 || ranked[1].second >= 2 * d1
+        val at = Pt(r.x, r.y)
+        val others = cards.values
+            .filter { it.status == TrackStatus.VISIBLE && it.card == null && !it.ignored && it.trackId != e.id }
+            .map { dist(it, at) } + pending.filter { it.id != e.id }.map { tableDist(it.center, at, aspect()) }
+        val mutual = others.none { it < d1 }
+        return r to (runnerUpFar && mutual)
+    }
+
+    private fun aspect() = setup?.tableAspect ?: 1f
+
+    /**
+     * Applies one tracker event to [cards]; returns whether anything changed. [pending] are the
+     * other tracks that appeared in the same frame and are not applied yet.
+     */
+    private fun onTrackEvent(e: TrackEvent, pending: List<TrackEvent.Appeared> = emptyList()): Boolean = when (e) {
         is TrackEvent.Appeared -> {
             val reach = trackerCfg.relinkFactor * e.longSide
             fun nearest(statuses: Set<TrackStatus>) = cards.values
-                .filter { it.status in statuses && !it.ignored && (it.card != null || it.status == TrackStatus.RESTORING) }
+                .filter { it.status in statuses && !it.ignored && it.card != null }
                 .map { it to dist(it, e.center) }
                 .filter { it.second < reach }
                 .minByOrNull { it.second }?.first
             longSides[e.id] = e.longSide
             val fresh = TableCard(e.id, e.side, e.center.x, e.center.y, detectedRested = e.rested)
-            val restoring = nearest(setOf(TrackStatus.RESTORING))
-            cards[e.id] = if (restoring != null) {
-                cards.remove(restoring.trackId)
-                restoreDeadlines.remove(restoring.trackId)
-                renameInUndo(restoring.trackId, e.id)
-                fresh.withStatsFrom(restoring)
-            } else {
-                fresh.copy(suggestedLink = nearest(setOf(TrackStatus.LOST, TrackStatus.HIDDEN))?.trackId)
+            val restoring = restoringFor(e, pending)
+            cards[e.id] = when {
+                restoring == null -> fresh.copy(suggestedLink = nearest(setOf(TrackStatus.LOST, TrackStatus.HIDDEN))?.trackId)
+                restoring.second -> {
+                    val r = restoring.first
+                    cards.remove(r.trackId)
+                    restoreDeadlines.remove(r.trackId)
+                    renameInUndo(r.trackId, e.id)
+                    fresh.withStatsFrom(r)
+                }
+                else -> fresh.copy(suggestedLink = restoring.first.trackId)
             }
             true
         }
