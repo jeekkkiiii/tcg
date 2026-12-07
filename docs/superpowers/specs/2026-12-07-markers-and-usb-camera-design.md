@@ -1,7 +1,7 @@
 # Corner markers, USB camera, sharper frames — Design
 
 Date: 2026-12-07
-Status: reviewed, awaiting approval
+Status: approved (2026-12-07) with the camera-switch addition below
 
 ## Intent and why
 
@@ -24,7 +24,12 @@ The user chose **printed corner markers** over Android's AR tracking (ARCore) an
 - **Markers as a ruler.** The physical distance between markers (in mm, measured through the markers' known 40 mm size) gives:
   - the table's aspect, which replaces the aspect slider in marker mode;
   - the expected card size in table units (63 × 88 mm). The detector uses it to tighten the area check (expected area ±35%) and to seed its typical-size estimate. The running estimate stays as a fallback.
-- **Camera choice.** Setup gets **Camera: Tablet / USB**. "USB" uses CameraX's external lens facing. Setup lists every camera the tablet reports (id, facing, max resolution), so the user can see whether a plugged-in webcam is recognised. If no external camera is reported, it says so plainly: "No USB camera found — this tablet may not support USB webcams for apps". The choice is saved with the setup. Unplugging the webcam mid-game shows a banner, and the app does not silently switch cameras.
+- **Camera choice.** Setup gets **Camera: Tablet / USB**. "USB" uses CameraX's external lens facing. Setup lists every camera the tablet reports (id, facing, max resolution), so the user can see whether a plugged-in webcam is recognised. If no external camera is reported, it says so plainly: "No USB camera found — this tablet may not support USB webcams for apps". The choice is saved with the setup. **Both cameras are always available** (user requirement):
+  - **In setup:** the Camera choice, Tablet or USB.
+  - **During a game:** a **Camera: Tablet / USB** switch in the Log drawer.
+    - In marker mode, switching keeps the setup: the new camera re-finds the markers, and the zones and cards stay valid in table coordinates.
+    - In tapped mode, switching shows the existing "Camera view changed — redo setup" banner.
+  - **If the USB camera is unplugged mid-game:** a banner offers "Switch to tablet camera" with one tap. The app never switches silently.
 - **Sharper frames.** Analysis resolution rises from 1920×1440 to the highest 4:3 size up to 4032×3024 that keeps processing at 5 fps or faster on the device. If that's too slow, it falls back to 2560×1920. The detector warps only the play area, at a resolution derived from physical size (about 2 px per mm, capped at 2400 px on the long side), so a bigger frame adds detail where the cards are. Once the play area is found, the app locks focus and exposure, metered on the play area's centre, through CameraX `startFocusAndMetering` with auto-cancel disabled. A **Re-focus** action in the Debug section of the Log drawer re-runs it.
 
 ## Non-goals
