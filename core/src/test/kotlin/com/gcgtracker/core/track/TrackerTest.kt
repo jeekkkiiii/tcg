@@ -311,4 +311,38 @@ class TrackerTest {
         assertTrue(ev.filterIsInstance<Appeared>().single().id != id, "$ev")
         assertTrue(ev.none { it is Moved }, "$ev")
     }
+
+    @Test fun forgottenTrackIsNeverContinued() {
+        val f = Frames()
+        val id = f.confirm(det(.5f, .8f)).single().id
+        f.tracker.forget(id) // e.g. its card was removed or ignored
+        repeat(10) { f.step() }
+        val ev = (1..3).flatMap { f.step(det(.5f, .74f)) }
+        assertTrue(ev.filterIsInstance<Appeared>().single().id != id, "$ev")
+        assertTrue(ev.none { it is Moved }, "$ev")
+    }
+
+    @Test fun handOverOnlyWhereTheCallerAllowsIt() {
+        val t = Tracker(testSetup)
+        var now = 0L
+        fun step(vararg d: Detection) = t.update(d.toList(), now) { false }.also { now += 100 }
+        val id = (1..3).flatMap { step(det(.5f, .8f)) }.filterIsInstance<Appeared>().single().id
+        repeat(10) { step() }
+        val ev = (1..3).flatMap { step(det(.5f, .74f)) }
+        assertTrue(ev.filterIsInstance<Appeared>().single().id != id, "$ev")
+        assertTrue(ev.none { it is Moved }, "$ev")
+    }
+
+    @Test fun nearerCardSeenSinceTheLossBlocksHandOver() {
+        val f = Frames()
+        val a = f.confirm(det(.5f, .8f)).single().id
+        // Put back .06 away within 100 ms (under the lift gap): a new track.
+        val b = (1..3).flatMap { f.step(det(.5f, .74f)) }.filterIsInstance<Appeared>().single().id
+        repeat(10) { f.step(det(.5f, .74f)) }
+        // A different card lands .07 from where the first one was, farther than the new track.
+        val ev = (1..3).flatMap { f.step(det(.5f, .74f), det(.5f, .87f)) }
+        val c = ev.filterIsInstance<Appeared>().single().id
+        assertTrue(c != a && c != b, "$ev")
+        assertTrue(ev.none { it is Moved && it.id == a }, "$ev")
+    }
 }

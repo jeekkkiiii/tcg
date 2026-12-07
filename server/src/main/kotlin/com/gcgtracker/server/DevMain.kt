@@ -29,6 +29,10 @@ fun main() {
     session.putCard(TableCard(7, Side.B, 0.80f, 0.2f, status = TrackStatus.LOST, card = zaku))
     // An unidentified card seen where the lost Zaku was: its prompt offers "It's this card".
     session.putCard(TableCard(8, Side.B, 0.82f, 0.25f, suggestedLink = 7))
+    // A lost Gundam with two unidentified cards near it: no single "It's this card" to offer.
+    session.putCard(TableCard(9, Side.A, 0.90f, 0.85f, status = TrackStatus.LOST, card = gundam))
+    session.putCard(TableCard(10, Side.A, 0.88f, 0.80f, suggestedLink = 9))
+    session.putCard(TableCard(11, Side.A, 0.92f, 0.80f, suggestedLink = 9))
     session.apply(Command.Damage(1, 1), "Demo")
     session.apply(Command.SetPilot(1, amuro.id), "Demo")
     session.apply(Command.AddBuff(5, 1, 0, permanent = false), "Demo")

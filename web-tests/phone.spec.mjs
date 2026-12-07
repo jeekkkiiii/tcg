@@ -174,6 +174,14 @@ test('lost prompt links the card seen in its place', async () => {
   assert(/Unknown card/.test(await text(a, 'card-8')), 'card-8 unknown again');
 });
 
+test('link button only when exactly one card was seen in the lost card\'s place', async () => {
+  const a = await phone('A');
+  await a.getByTestId('prompt-7').waitFor();
+  await a.getByTestId('prompt-9').waitFor();
+  assert(await a.getByTestId('prompt-7').getByTestId('prompt-link-7').count() === 1, 'one holder: button shown');
+  assert(await a.getByTestId('prompt-9').getByTestId('prompt-link-9').count() === 0, 'two holders: no button');
+});
+
 test('reconnects at once when the phone comes back online or to the foreground', async () => {
   // Timers are frozen, so the backoff retry never fires: only the events can reconnect.
   const a = await phone('A', { beforeLoad: (p) => p.clock.install() });

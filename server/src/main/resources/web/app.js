@@ -197,8 +197,10 @@ function renderPrompts(cards) {
     no.onclick = () => cmd({ type: 'keep', trackId: id });
     p.append(yes, no);
     // A new, unidentified card was seen where this one was: offer to carry the stats over to it.
-    const holder = cards.find((x) => x.card.status === 'VISIBLE' && !x.card.card && x.card.suggestedLink === id);
-    if (holder) {
+    // Only when exactly one such card exists; with several, the player picks one from its panel.
+    const holders = cards.filter((x) => x.card.status === 'VISIBLE' && !x.card.card && x.card.suggestedLink === id);
+    if (holders.length === 1) {
+      const holder = holders[0];
       const link = el('button', 'btn', "It's this card");
       link.setAttribute('data-testid', `prompt-link-${id}`);
       link.onclick = () => cmd({ type: 'link', newTrackId: holder.card.trackId, lostTrackId: id });

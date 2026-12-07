@@ -546,4 +546,42 @@ class SessionTrackingTest {
         s.ok(Undo)
         assertEquals(TrackStatus.HIDDEN, s.card(zakuId).status)
     }
+
+    // ---- safe within-grace hand-over ----
+
+    private fun newCardNearRemovedOrIgnored(drop: (Int) -> Command) {
+        val s = session()
+        val id = s.place(.5f, .8f)
+        s.ok(Identify(id, "U-1"))
+        s.ok(drop(id))             // while it is still in view
+        s.frames(2, det(.5f, .8f))
+        s.frames(10)               // lifted for 1 s
+        s.frames(3, det(.5f, .74f)) // a new card put down .06 away
+        val c = s.cards().single()
+        assertTrue(c.trackId != id, "$c")
+        assertNull(c.card)
+        assertEquals(TrackStatus.VISIBLE, c.status)
+        assertEquals(.74f, c.y, 1e-3f)
+    }
+
+    @Test fun newCardNearARemovedCardShowsAsUnknown() = newCardNearRemovedOrIgnored { ConfirmRemoved(it) }
+
+    @Test fun newCardNearAnIgnoredCardShowsAsUnknown() = newCardNearRemovedOrIgnored { Ignore(it) }
+
+    @Test fun cardSeenSinceTheLossKeepsTheSuggestionAndTheStatsStayPut() {
+        val s = session()
+        val a = s.place(.5f, .8f)
+        s.ok(Identify(a, "U-1"))
+        s.ok(Damage(a, 1))
+        val back = s.place(.5f, .74f)       // put back within 100 ms: a "?" card
+        s.frames(10, det(.5f, .74f))
+        s.frames(3, det(.5f, .74f), det(.5f, .87f)) // ~1 s later another card lands at .87
+        val other = s.cards().single { it.trackId != a && it.trackId != back }
+        assertNull(other.card, "A's stats must not move to the .87 card: $other")
+        assertEquals(1, s.card(a).damage)
+        s.frames(30, det(.5f, .74f), det(.5f, .87f))
+        assertEquals(TrackStatus.LOST, s.card(a).status)
+        assertEquals(a, s.card(back).suggestedLink)
+        assertNull(s.card(other.trackId).suggestedLink)
+    }
 }

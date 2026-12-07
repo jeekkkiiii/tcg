@@ -67,7 +67,8 @@ private fun initialRested(deg: Float) = restVote(deg) ?: (fold(deg) in 45f..135f
  *   that track's id instead of appearing: [TrackEvent.Moved] (and [TrackEvent.RestedChanged] if
  *   needed) is emitted, never Appeared or Lost. Only when unambiguous: the size ratio passes the
  *   size gate, every other missing track is at least twice as far, and no other track confirming
- *   in the same frame is within twice the distance of the missing one.
+ *   in the same frame, or confirmed since the missing track was last seen, is within twice the
+ *   distance of the missing one. Never for an id passed to [forget] or refused by the caller.
  * - Center and long side are smoothed with an EMA (α 0.5). [TrackEvent.Moved] is emitted when
  *   the smoothed center is more than 0.01 (table-height units) from the last reported center.
  * - Rested flips only after `restFrames` consecutive frames that clearly disagree with the current
@@ -109,7 +110,23 @@ class Tracker(
 
     fun liveIds(): Set<Int> = live().keys
 
-    fun update(dets: List<Detection>, nowMs: Long): List<TrackEvent> {
+    /** Ids no new track may continue (see [forget]). */
+    private val forgotten = HashSet<Int>()
+
+    /**
+     * The caller no longer has a card for [id] (removed, ignored, merged away). The track is still
+     * followed, so the physical card does not come back as a new one, but a new track will never
+     * take over this id.
+     */
+    fun forget(id: Int) {
+        forgotten += id
+    }
+
+    /**
+     * Processes one frame. [canHandOver] is asked before a new track takes over a missing track's
+     * id; when it says no, the new track appears with a fresh id instead.
+     */
+    fun update(dets: List<Detection>, nowMs: Long, canHandOver: (Int) -> Boolean = { true }): List<TrackEvent> {
         val events = mutableListOf<TrackEvent>()
         val inZone = dets.filter { setup.zoneA.contains(it.center) || setup.zoneB.contains(it.center) }
 
@@ -158,7 +175,7 @@ class Tracker(
         val confirming = tracks.filter { !it.confirmed && it.hits >= cfg.confirmFrames }
         val stillMissing = missing.toMutableList()
         for (t in confirming) {
-            val m = handOverTarget(t, stillMissing, confirming)
+            val m = handOverTarget(t, stillMissing, confirming)?.takeIf { it.id !in forgotten && canHandOver(it.id) }
             if (m == null) {
                 confirm(t, events)
             } else {
@@ -216,6 +233,9 @@ class Tracker(
         val ratio = t.longSide / m.longSide
         if (ratio < MIN_SIZE_RATIO || ratio > MAX_SIZE_RATIO) return null
         if (confirming.any { it !== t && setup.dist(m.observed, it.center) < 2 * d }) return null
+        // A card that showed up since [m] went missing and lies about as near is as likely to be it.
+        val sinceLoss = tracks.filter { it.confirmed && it !== m && it.firstSeenMs > m.lastSeenMs }
+        if (sinceLoss.any { setup.dist(m.observed, it.observed) < 2 * d }) return null
         return m
     }
 

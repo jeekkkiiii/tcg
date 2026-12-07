@@ -125,7 +125,8 @@ class GameSession(
     fun onDetections(dets: List<Detection>, nowMs: Long) = synchronized(lock) {
         val t = tracker ?: return@synchronized
         var changed = false
-        val events = t.update(dets, nowMs)
+        // A new track may continue only an id that still has a card on the table.
+        val events = t.update(dets, nowMs) { id -> cards[id]?.ignored == false }
         // Tracks appearing this frame that have not been applied yet (for mutual-nearest checks).
         val pending = events.filterIsInstance<TrackEvent.Appeared>().toMutableList()
         for (e in events) {
@@ -474,12 +475,14 @@ class GameSession(
             is Command.Ignore -> {
                 val c = get(cmd.trackId)
                 commit(who, "ignored ${name(c)}", listOf(c.trackId)) { cards[c.trackId] = c.copy(ignored = true) }
+                tracker?.forget(c.trackId)
             }
             is Command.ConfirmRemoved -> {
                 val c = get(cmd.trackId)
                 commit(who, "removed ${name(c)}", listOf(c.trackId) + suggesting(c.trackId)) {
                     cards.remove(c.trackId)
                 }
+                tracker?.forget(c.trackId)
             }
             is Command.KeepHidden -> {
                 val c = get(cmd.trackId)
@@ -504,6 +507,7 @@ class GameSession(
                     cards[new.trackId] = new.withStatsFrom(lost).copy(suggestedLink = null)
                     cards.remove(lost.trackId)
                 }
+                tracker?.forget(lost.trackId)
             }
             is Command.EndTurn -> {
                 if (cmd.expectedTurn != null && cmd.expectedTurn != turn) fail("turn already ended")
@@ -538,7 +542,7 @@ class GameSession(
             }
             Command.NewGame -> {
                 for ((id, c) in cards.entries.toList()) {
-                    if (c.status != TrackStatus.VISIBLE) cards.remove(id)
+                    if (c.status != TrackStatus.VISIBLE) { cards.remove(id); tracker?.forget(id) }
                     else cards[id] = TableCard(c.trackId, c.side, c.x, c.y, c.status, c.detectedRested)
                 }
                 longSides.keys.retainAll(cards.keys)
